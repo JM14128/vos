@@ -68,6 +68,9 @@ final class ChargingPowerObserver extends BroadcastReceiver {
     }
 
     static void updateChargeMode(final String label, final boolean fast) {
+        // Publish the platform charging label result even when the charging island is not pinned.
+        // The status-bar battery renderer reads this through StatusCollector.
+        FastChargeState.fast = label != null && fast;
         final ChargingPowerObserver observer = instance;
         if (observer == null) return;
         observer.worker.post(() -> {

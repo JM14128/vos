@@ -8,6 +8,7 @@ public final class StatusState {
     public String carrier = "";
     public int battery = 100;
     public boolean charging = false;
+    public boolean fastCharge = false;
     public boolean powerSave = false;
     public int ringer = 2;              // 0 silent, 1 vibrate, 2 normal
     public boolean alarm = false;
@@ -37,6 +38,7 @@ public final class StatusState {
         carrier = o.carrier;
         battery = o.battery;
         charging = o.charging;
+        fastCharge = o.fastCharge;
         powerSave = o.powerSave;
         wifi = o.wifi;
         locationActive = o.locationActive;
