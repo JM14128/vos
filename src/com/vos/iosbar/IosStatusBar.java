@@ -38,8 +38,11 @@ final class IosStatusBar {
     private String[] styledDescriptions = new String[0];
     private View islandView;
     private IosBarView kgBar;
+    private volatile long kgDrawnAt;
     private View kgIcons, kgBattery, kgCarrier;
     private boolean kgCarrierStyled;
+    private ViewGroup kgFrame;
+    private final java.util.IdentityHashMap<View, Float> kgNativeAlpha = new java.util.IdentityHashMap<>();
     private volatile boolean expansionRegistered;
     private static volatile float sFraction;
     private long lastShadeSweep;
@@ -98,10 +101,13 @@ final class IosStatusBar {
                 // 关掉状态栏功能时把系统原来的时钟/图标还原
                 restoreNative();
             }
-            IosBarView b = bar;
-            if (b != null) {
-                int want = enabled && !offHard ? View.VISIBLE : View.GONE;
-                if (b.getVisibility() != want) {
+        IosBarView b = bar;
+        if (b != null) {
+            // On the lock screen the dedicated kgBar owns the status bar. The normal
+            // PhoneStatusBarView bar stays attached underneath, so hide it while locked
+            // or its clock overlaps the dual-SIM carrier drawn by kgBar.
+            int want = enabled && !offHard && !isKeyguardShowing() ? View.VISIBLE : View.GONE;
+            if (b.getVisibility() != want) {
                     b.setVisibility(want);
                     IslandGlass.always("sbar vis=" + (want == View.VISIBLE ? "V" : "G")
                             + " on=" + on + " streak=" + offStreak
@@ -472,6 +478,13 @@ final class IosStatusBar {
         kgBar.setTag("iosbar_keyguard");
         kgBar.setRightOnly(true);
         kgBar.setKeyguard(true);
+        kgBar.onDrawn = () -> {
+            kgDrawnAt = android.os.SystemClock.uptimeMillis();
+            IosBarView normal = bar;
+            if (enabled && normal != null && normal.getVisibility() == View.VISIBLE) {
+                normal.setVisibility(View.GONE);
+            }
+        };
         kgBar.setTintSource(b -> {
             try {
                 if (kgBattery != null) {
@@ -498,6 +511,17 @@ final class IosStatusBar {
                 return true;
             });
         }
+        kgFrame = frame;
+        // Keyguard: our bar owns both sides (dual-SIM carrier on the left, Vos icons on the
+        // right). Keep every original child in place but transparent, re-applying before each
+        // frame because SystemUI animates its own keyguard clock/carrier visibility.
+        frame.getViewTreeObserver().addOnPreDrawListener(() -> {
+            IosBarView b = kgBar;
+            if (enabled && !screenOffHard && b != null && b.getVisibility() == View.VISIBLE) {
+                hideKeyguardNative(b);
+            }
+            return true;
+        });
         frame.addView(kgBar, 0);
         ViewGroup.LayoutParams lp = kgBar.getLayoutParams();
         if (lp == null) {
@@ -528,13 +552,48 @@ final class IosStatusBar {
         return null;
     }
 
+    private boolean isKeyguardShowing() {
+        try {
+            // Use the actual KeyguardStatusBarView that we hooked instead of KeyguardManager.
+            // On this OriginOS build both isKeyguardShowingAndNotOccluded() and
+            // isKeyguardLocked() can report false while the custom keyguard is still drawn.
+            // That made maintain() set the normal bar VISIBLE once per second while the
+            // keyguard pre-draw callback immediately hid it again (visible flashing).
+            // The keyguard bar invalidates and actually draws once per second only while
+            // KeyguardStatusBarView is visible. On the desktop it is not drawn at all, so a
+            // freshness timestamp is stable there (no periodic VISIBLE/GONE toggling).
+            return android.os.SystemClock.uptimeMillis() - kgDrawnAt < 2500L;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void hideKeyguardNative(IosBarView b) {
+        if (kgFrame == null) return;
+        for (int i = 0; i < kgFrame.getChildCount(); i++) {
+            View c = kgFrame.getChildAt(i);
+            if (c == b) continue;
+            if (!kgNativeAlpha.containsKey(c)) kgNativeAlpha.put(c, c.getAlpha());
+            if (c.getAlpha() != 0f) c.setAlpha(0f);
+        }
+    }
+
+    private void restoreKeyguardNative() {
+        for (java.util.Map.Entry<View, Float> e : kgNativeAlpha.entrySet()) {
+            View v = e.getKey();
+            if (v != null) v.setAlpha(e.getValue() == null ? 1f : e.getValue());
+        }
+        kgNativeAlpha.clear();
+    }
+
     private final Runnable kgMaintain = new Runnable() {
         @Override public void run() {
             IosBarView b = kgBar;
             if (b != null) {
                 b.setVisibility(enabled && !screenOffHard ? View.VISIBLE : View.GONE);
-                if (enabled) {
-                    hide(kgIcons);
+            if (enabled) {
+                hideKeyguardNative(b);
+                hide(kgIcons);
                     if (kgBattery != null) {
                         kgBattery.setVisibility(View.INVISIBLE);
                         kgBattery.setAlpha(0f);
@@ -557,8 +616,9 @@ final class IosStatusBar {
                         styleKeyguardCarrier(b);
                     } catch (Throwable ignored) {
                     }
-                } else {
-                    show(kgIcons);
+            } else {
+                restoreKeyguardNative();
+                show(kgIcons);
                     if (kgBattery != null) {
                         kgBattery.setAlpha(1f);
                         kgBattery.setVisibility(View.VISIBLE);

@@ -28,6 +28,7 @@ public final class StatusState {
     public int[] signal = {0, 0};        // 每张卡 0..4
     public boolean[] simInService = {false, false};
     public String[] simType = {"", ""};
+    public String[] simCarrier = {"", ""};
     public int dataSim = 0;              // 数据卡下标，用于对齐 5G 标签
 
     public void copyFrom(StatusState o) {
@@ -49,6 +50,7 @@ public final class StatusState {
         signal = o.signal.clone();
         simInService = o.simInService.clone();
         simType = o.simType.clone();
+        simCarrier = o.simCarrier.clone();
         dataSim = o.dataSim;
     }
 }

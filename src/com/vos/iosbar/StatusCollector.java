@@ -453,6 +453,7 @@ public final class StatusCollector {
 
     private void rebuildSims() {
         List<Integer> ids = new ArrayList<>();
+        List<String> carriers = new ArrayList<>();
         try {
             if (sm == null) sm = c.getSystemService(SubscriptionManager.class);
             List<SubscriptionInfo> list = sm == null ? null : sm.getActiveSubscriptionInfoList();
@@ -460,8 +461,20 @@ public final class StatusCollector {
                 List<SubscriptionInfo> sorted = new ArrayList<>(list);
                 sorted.sort((a, b) -> Integer.compare(a.getSimSlotIndex(), b.getSimSlotIndex()));
                 for (SubscriptionInfo si : sorted) {
-                    if (ids.size() >= 2) break;
-                    ids.add(si.getSubscriptionId());
+                if (ids.size() >= 2) break;
+                ids.add(si.getSubscriptionId());
+                String cn = "";
+                try {
+                    // Prefer the user-editable SIM display name from Settings. Fall back to
+                    // the carrier name and then to TelephonyManager operator names.
+                    CharSequence cs = si.getDisplayName();
+                    if (cs != null) cn = cs.toString().trim();
+                    if (cn.isEmpty()) {
+                        cs = si.getCarrierName();
+                        if (cs != null) cn = cs.toString().trim();
+                    }
+                } catch (Throwable ignored) {}
+                carriers.add(cn);
                 }
             }
         } catch (Throwable t) {
@@ -481,10 +494,12 @@ public final class StatusCollector {
         sims.clear();
         TelephonyManager base = c.getSystemService(TelephonyManager.class);
         if (base != null) {
-            for (int id : ids) {
+            for (int idx = 0; idx < ids.size(); idx++) {
+                int id = ids.get(idx);
                 try {
                     TelephonyManager tm = base.createForSubscriptionId(id);
-                    Sim sim = new Sim(id, tm);
+                    String cn = idx < carriers.size() ? carriers.get(idx) : "";
+                    Sim sim = new Sim(id, tm, cn);
                     tm.registerTelephonyCallback(c.getMainExecutor(), sim);
                     sims.add(sim);
                 } catch (Throwable t) {
@@ -505,18 +520,26 @@ public final class StatusCollector {
         st.hasSim = st.simCount > 0;
         st.dataSim = 0;
         st.netType = "";
+        StringBuilder joined = new StringBuilder();
         for (int i = 0; i < 2; i++) {
             if (i < st.simCount) {
                 Sim s = sims.get(i);
                 st.signal[i] = clamp(s.level, 0, 4);
                 st.simInService[i] = s.inService;
                 st.simType[i] = s.type == null ? "" : s.type;
+                st.simCarrier[i] = s.carrier == null ? "" : s.carrier;
+                if (!st.simCarrier[i].isEmpty()) {
+                    if (joined.length() > 0) joined.append('|');
+                    joined.append(st.simCarrier[i]);
+                }
             } else {
                 st.signal[i] = 0;
                 st.simInService[i] = false;
                 st.simType[i] = "";
+                st.simCarrier[i] = "";
             }
         }
+        st.carrier = joined.toString();
         int dataIdx = -1;
         for (int i = 0; i < st.simCount; i++) {
             if (sims.get(i).subId == dds) dataIdx = i;
@@ -559,10 +582,19 @@ public final class StatusCollector {
         int level = 0;
         boolean inService = true;
         String type = "";
+        String carrier = "";
 
-        Sim(int subId, TelephonyManager tm) {
+        Sim(int subId, TelephonyManager tm, String carrierName) {
             this.subId = subId;
             this.tm = tm;
+            String cn = carrierName == null ? "" : carrierName.trim();
+            if (cn.isEmpty()) {
+                try { cn = tm.getNetworkOperatorName(); } catch (Throwable ignored) {}
+            }
+            if (cn == null || cn.trim().isEmpty()) {
+                try { cn = tm.getSimOperatorName(); } catch (Throwable ignored) {}
+            }
+            this.carrier = cn == null ? "" : cn.trim();
             try {
                 this.type = mapType(tm.getDataNetworkType());
             } catch (Throwable ignored) {
