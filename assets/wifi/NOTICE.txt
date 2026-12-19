@@ -1,0 +1,10 @@
+Wi-Fi level icons:
+
+- assets/wifi/sf/{color,white}/0..3.png are rendered from Apple's SF Symbols
+  "wifi" symbol (SVG export: github.com/brendanballon/sfsymbols-svg).
+- assets/wifi/{color,white}/0..3.png are vivo OriginOS assets supplied by the
+  module user as a fallback.
+
+Apple SF Symbols and the PNGs derived from them are for personal, non-commercial
+testing only. They are not GPL-3.0 and must not be redistributed. The vivo
+fallback assets are likewise for the user's personal theming only.

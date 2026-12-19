@@ -1,0 +1,760 @@
+package com.vos.iosbar;
+
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.media.AudioManager;
+
+import java.util.Locale;
+
+/** Pure canvas renderer shared by SystemUI and the in-app preview. */
+public final class BarRenderer {
+    static boolean hasBarLyric(boolean rightSide) {
+        if (true) return false; // 本版不含歌词
+        String place = Conf.get("sb_lyric_place", "off");
+        if (!(rightSide ? "battery" : "clock").equals(place)) return false;
+        if (!Conf.flag("sb_lyric_playing_only", true) || LyricBridge.playingNow) {
+            // 继续判断有没有词
+        } else {
+            return false;
+        }
+        if (LyricBridge.islandExpanded
+                && android.os.SystemClock.uptimeMillis() - LyricBridge.expandedAt < 2500) return false;
+        String cur = LyricBridge.lineNow;
+        if (cur != null && !cur.isEmpty()) return true;
+        return Conf.flag("sb_lyric_dots", true) && LyricBridge.interludeNow;
+    }
+
+    /** 状态栏歌词：位置/长度/字号/双行/换行/逐字/间奏点/遮挡裁切都在这里。 */
+    private static void drawBarLyric(Canvas c, Paint p, float width, float cy, float u,
+                                     int fg, boolean rightSide) {
+        String place = Conf.get("sb_lyric_place", "off");
+        if (!(rightSide ? "battery" : "clock").equals(place)) return;
+        if (Conf.flag("sb_lyric_playing_only", true) && !LyricBridge.playingNow) return;
+        if (LyricBridge.islandExpanded
+                && android.os.SystemClock.uptimeMillis() - LyricBridge.expandedAt < 2500) return;
+        String cur = LyricBridge.lineNow == null ? "" : LyricBridge.lineNow;
+        boolean dots = cur.isEmpty();
+        if (dots) {
+            if (!Conf.flag("sb_lyric_dots", true) || !LyricBridge.interludeNow) return;
+            String[] pat = {"·  ·  ·", "●  ·  ·", "●  ●  ·", "●  ●  ●"};
+            cur = pat[(int) ((System.currentTimeMillis() / 420) % 4)];
+        }
+        p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        p.setTextScaleX(1f);
+        p.setTextSize(Conf.number("sb_lyric_size", 14, 10, 22) * u);
+        p.setColor(fg);
+        p.setTextAlign(rightSide ? Paint.Align.RIGHT : Paint.Align.LEFT);
+        float islandL = LyricBridge.islandLeft > 1f ? LyricBridge.islandLeft : width * 0.31f;
+        float islandR = LyricBridge.islandRight > 1f ? LyricBridge.islandRight : width * 0.69f;
+        float room = rightSide ? (width - 12f * u - (islandR + 6f * u))
+                : ((islandL - 6f * u) - 12f * u);
+        float avail = Math.min(width * Conf.number("sb_lyric_len", 52, 20, 80) / 100f, Math.max(40f, room));
+        String line = clip(p, cur, avail);
+        float x = rightSide ? width - 16f * u : 12f * u;
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastSbLog > 1500) {
+            lastSbLog = nowMs;
+            IslandGlass.always("sblyric side=" + (rightSide ? "R" : "L")
+                    + " place=" + place + " w=" + Math.round(width)
+                    + " x=" + Math.round(x) + " avail=" + Math.round(avail)
+                    + " island=" + Math.round(islandL) + "-" + Math.round(islandR)
+                    + " txt=" + (line.length() > 12 ? line.substring(0, 12) : line));
+        }
+        String prev = Conf.flag("sb_lyric_two", false) ? LyricBridge.prevNow : "";
+        if (prev != null && !prev.isEmpty()) {
+            float base = p.getTextSize();
+            p.setTextSize(base * 0.78f);
+            p.setAlpha(140);
+            c.drawText(clip(p, prev, avail), x, cy - base * 0.52f - (p.ascent() + p.descent()) / 2f, p);
+            p.setAlpha(255);
+            p.setTextSize(base);
+        }
+        float by = cy + (prev != null && !prev.isEmpty() ? p.getTextSize() * 0.42f : 0f)
+                - (p.ascent() + p.descent()) / 2f;
+        if (false) {
+            float tw = p.measureText(line);
+            p.setColor((fg & 0x00FFFFFF) | 0x59000000);
+            c.drawText(line, x, by, p);
+            p.setColor(fg);
+            c.save();
+            if (rightSide) c.clipRect(x - tw, 0f, x - tw + tw * LyricBridge.ratioNow, cy * 2f);
+            else c.clipRect(x, 0f, x + tw * LyricBridge.ratioNow, cy * 2f);
+            c.drawText(line, x, by, p);
+            c.restore();
+        } else {
+            c.drawText(line, x, by, p);
+        }
+    }
+
+    private static String clip(Paint p, String text, float maxW) {
+        if (p.measureText(text) <= maxW) return text;
+        String s = text;
+        while (s.length() > 1 && p.measureText(s + "…") > maxW) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s + "…";
+    }
+
+    static volatile long lastSbLog;
+    static volatile long lastClockLog;
+
+    static volatile float lastBatteryFrac;
+    static volatile long lastBatteryAt;
+
+    private static final int GREEN = 0xFF34C759;
+    private static final int YELLOW = 0xFFFFD60A;
+    private static final int RED = 0xFFFF453A;
+
+    private BarRenderer() {}
+
+    public static void drawBar(Canvas c, float width, BarStyle s, StatusState st,
+                               Typeface tf, Typeface tfBold) {
+        float u = s.u;
+        int fg = s.fgColor != 0 ? s.fgColor
+                : (s.darkIcons ? 0xFF000000 : 0xFFFFFFFF);
+        float cy = s.contentCenterY > 0 ? s.contentCenterY
+                : s.barH / 2f + 0.7f * u;
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        if (s.bgMode == 1) {
+            p.setShader(new LinearGradient(0, 0, 0, s.barH,
+                    0x52000000, 0x00000000, Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, width, s.barH, p);
+            p.setShader(null);
+        } else if (s.bgMode == 2) {
+            p.setColor(0xF0000000);
+            c.drawRect(0, 0, width, s.barH, p);
+        }
+
+
+        // Time, left side, iOS bold.
+        p.setTypeface(tfBold);
+        p.setTextSize(17f * u);
+        p.setTextScaleX(1.046f);
+        p.setColor(fg);
+        p.setTextAlign(Paint.Align.LEFT);
+        boolean clockNoShadow = !"0".equals(Conf.get("clock_no_shadow", "1"));
+        if (!s.darkIcons && !clockNoShadow) p.setShadowLayer(2.2f * u, 0f, 0.8f * u, 0x70000000);
+        float timeX = s.timeX > 0 ? s.timeX : INSET * u - s.insetLeft;
+        if (timeX < 3f * u) timeX = 3f * u;
+        float timeW = p.measureText(st.time);
+        // 灵动岛展开时时间不再直接消失：先往左让，实在放不下就等比缩小到放得下
+        float drawX = timeX;
+        float clkScale = 1f;
+        if (s.avoid != null) {
+            float limit = s.avoid.left - 4f * u;
+            float minX = 2f * u;
+            if (drawX + timeW > limit) drawX = Math.max(minX, limit - timeW);
+            if (drawX + timeW > limit) {
+                float avail = limit - minX;
+                if (avail > 6f * u && timeW > 1f) {
+                    clkScale = Math.max(0.75f, avail / timeW);
+                    p.setTextSize(17f * u * clkScale);
+                    timeW = p.measureText(st.time);
+                    drawX = Math.max(minX, limit - timeW);
+                }
+            }
+        }
+        if (android.os.SystemClock.uptimeMillis() - lastClockLog > 1500) {
+            lastClockLog = android.os.SystemClock.uptimeMillis();
+            IslandGlass.always("sbclock x=" + Math.round(drawX) + " w=" + Math.round(timeW)
+                    + " limit=" + (s.avoid == null ? -1 : Math.round(s.avoid.left))
+                    + " scale=" + clkScale + " u=" + (Math.round(u * 100f) / 100f));
+        }
+        RectF timeRect = new RectF(timeX, cy - 9f * u, timeX + timeW, cy + 9f * u);
+        RectF drawRect = new RectF(drawX, cy - 9f * u, drawX + timeW, cy + 9f * u);
+        if (s.rightOnly && s.carrier != null && !s.carrier.isEmpty()) {
+            p.setTypeface(tfBold);
+            p.setTextSize(13f * u);
+            p.setTextScaleX(1f);
+            p.setTextAlign(Paint.Align.LEFT);
+            p.setColor(fg);
+            if (!s.darkIcons) p.setShadowLayer(2.2f * u, 0f, 0.8f * u, 0x70000000);
+            c.drawText(s.carrier, timeX,
+                    cy - (p.ascent() + p.descent()) / 2f, p);
+            p.clearShadowLayer();
+        }
+        String lyricLine = "off".equals(Conf.get("sb_lyric_place", "off")) ? "" : LyricBridge.lineNow;
+        boolean clockLyric = false && "clock".equals(Conf.get("sb_lyric_place", "off"))
+                && lyricLine != null && !lyricLine.isEmpty() && !LyricBridge.islandExpanded;
+        if (clockLyric) {
+            float f0 = 1f;
+            int cfg0 = Conf.number("island_sb_lyric_size", 1, 0, 2);
+            if (cfg0 == 0) f0 = 0.86f;
+            if (cfg0 == 2) f0 = 1.15f;
+            p.setTypeface(tfBold);
+            p.setTextSize(14f * u * f0);
+            p.setTextScaleX(1f);
+            p.setColor(fg);
+            p.setTextAlign(Paint.Align.LEFT);
+            float maxW = width * 0.52f - timeX;
+            String show = clip(p, lyricLine, maxW);
+            c.drawText(show, timeX, cy - (p.ascent() + p.descent()) / 2f, p);
+            p.clearShadowLayer();
+        }
+        if (!hasBarLyric(false) && !clockLyric && !s.rightOnly && !avoided(drawRect, s)) {
+            int timeA = Math.round(255 * Math.max(0f, Math.min(1f, s.timeAlpha)));
+            if (timeA > 4) {
+            p.setAlpha(timeA);
+            c.drawText(st.time, drawX, cy - (p.ascent() + p.descent()) / 2f, p);
+            if (st.locationActive) {
+                float ah = 6.3f * u; // 12.6pt arrow
+                float arrowCx = drawX + timeW + 4f * u + ah;
+                RectF loc = new RectF(arrowCx - ah, cy - ah,
+                        arrowCx + ah, cy + ah);
+                // 箭头放不下就不画，别顶到岛上
+                boolean room = s.avoid == null || (arrowCx + ah) <= s.avoid.left - 2f * u;
+                if (room) {
+                    if (!LocationAssets.draw(c, loc, fg)) {
+                        drawLocation(c, arrowCx, cy, u, p);
+                    }
+                }
+            }
+            p.setAlpha(255);
+            }
+        }
+        p.clearShadowLayer();
+        p.setTextScaleX(1f);
+
+        if (s.debug != null && !s.debug.isEmpty()) {
+            Paint dbg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            dbg.setColor(0xFFFF0000);
+            dbg.setTextSize(8f * u);
+            dbg.setTextAlign(Paint.Align.CENTER);
+            c.drawText(s.debug, width / 2f, cy + 3f * u, dbg);
+        }
+
+        boolean batteryLyric = hasBarLyric(true);
+
+        if (!batteryLyric) {
+        // Right cluster, right to left: battery, Wi-Fi, signal, 5G.
+        // iOS keeps ~30pt on a 393pt-wide screen ≈ 7.6% of the width. Scaled
+        // to our 419.3-unit canvas that is 32u on both sides, not a copy of the
+        // iPhone's raw point value.
+        float right = width - INSET * u + s.insetRight;
+        if (right > width - 2f * u) right = width - 2f * u;
+        float bw = 32.4f * u;
+        float bh = 15.2f * u;
+        float bx = right - bw;
+        if (width > 0f) {
+            float frac = bx / width;
+            long nowMs = android.os.SystemClock.uptimeMillis();
+            if (Math.abs(frac - lastBatteryFrac) > 0.004f && nowMs - lastBatteryAt > 800) {
+                lastBatteryFrac = frac;
+                lastBatteryAt = nowMs;
+                try {
+                    Conf.put("sb_battery_frac", String.valueOf(frac));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        RectF battRect = new RectF(bx, cy - bh / 2f, bx + bw, cy + bh / 2f);
+        if (!avoided(battRect, s)) {
+            drawBattery(c, bx, cy - bh / 2f, u, fg, st, s.batteryTf != null ? s.batteryTf : tfBold);
+        }
+
+        float cursor = bx;
+        float signalLeft = 0f;
+        if (st.airplane) {
+            // Match the battery height and center the glyph on the same line.
+            float planeCx = cursor - 5.5f * u - 7f * 0.93f * u;
+            RectF pr = new RectF(planeCx - 8f * u, cy - 8f * u,
+                    planeCx + 8f * u, cy + 8f * u);
+            if (!avoided(pr, s)) drawPlane(c, planeCx, cy, u, fg);
+        } else {
+            if (st.wifi) {
+                float wh = 14.4f * u;
+                float ww = wh * WifiAssets.aspect(st.wifiLevel, s.darkIcons);
+                float wx = cursor - 5.5f * u - ww;
+                RectF wf = new RectF(wx, cy - wh / 2f,
+                        wx + ww, cy + wh / 2f);
+                if (!avoided(wf, s)) {
+                    if (!WifiAssets.draw(c, wf, st.wifiLevel, s.darkIcons)) {
+                        drawWifi(c, wx, cy - 5.5f * u, u, fg, st.wifiLevel);
+                    }
+                }
+                cursor = wx;
+            }
+            // iOS order, right to left: battery, Wi-Fi, 5G, signal. 5G sits
+            // to the right of the bars and uses the bold face like the system.
+            String label = (s.netType && st.mobileData && !st.wifi
+                    && st.netType != null && !st.netType.isEmpty()) ? st.netType : null;
+            if (st.simCount > 0 && st.mobileData) {
+                boolean dual = st.simCount >= 2;
+                float cw = (dual ? 25.2f : 22.76f) * u;
+                float gap = 5.5f;
+                float labelW = 0f;
+                if (label != null) {
+                    p.setTypeface(tfBold);
+                    p.setTextSize(13.5f * u);
+                    labelW = p.measureText(label);
+                }
+                // With 5G, reserve its width between the bars and the battery.
+                float rightEdge = label != null
+                        ? cursor - 5.5f * u - labelW - 5.5f * u
+                        : cursor - gap * u;
+                float cx = rightEdge - cw;
+                signalLeft = cx;
+                RectF signalRect = new RectF(cx, cy - 10f * u,
+                        cx + cw, cy + 10f * u);
+                boolean signalDrawn = !avoided(signalRect, s);
+                if (signalDrawn) {
+                    if (dual) {
+                        if (!SignalAssets.drawDual(c, cx, cy, u, st, fg)) {
+                            drawCellular(c, cx, cy, u, fg, st);
+                        }
+                    } else if (!SignalAssets.draw(c, cx, cy, u, st, s.darkIcons)) {
+                        drawCellular(c, cx, cy, u, fg, st);
+                    }
+                }
+                if (label != null && signalDrawn) {
+                    p.setColor(fg);
+                    p.setTextSize(13.5f * u);
+                    p.setTextAlign(Paint.Align.RIGHT);
+                    if (!s.darkIcons) p.setShadowLayer(1.8f * u, 0f, 0.6f * u, 0x70000000);
+                    float lr = cursor - 5.5f * u;
+                    c.drawText(label, lr, cy - (p.ascent() + p.descent()) / 2f, p);
+                    p.clearShadowLayer();
+                }
+            }
+        }
+        drawStatusIcons(c, signalLeft > 0 ? signalLeft : cursor, cy, u, fg, st,
+                s.sysIconMask, s.avoid);
+        }
+    }
+
+    /**
+     * Status-bar side inset in design units. 36u ≈ 8.6% of the screen width
+     * (103px at 1216 wide) — iOS sits at 7.6–8%, the wider value looks better
+     * next to our slightly larger icons.
+     */
+    static final float INSET = 36f;
+
+    private static boolean avoided(RectF r, BarStyle s) {
+        return s.avoid != null && RectF.intersects(r, s.avoid);
+    }
+
+    private static void drawStatusIcons(Canvas c, float right, float cy, float u,
+                                        int fg, StatusState st, int mask, RectF avoid) {
+        // Same top/bottom as the 14.48pt battery and 14.4pt Wi-Fi; widths
+        // follow each glyph's aspect ratio so nothing looks squashed.
+        float size = 14.4f * u;
+        float gap = 5.5f * u;
+        right -= 5.5f * u;
+        if ((mask & 16) != 0 && st.dnd) {
+            right = statusIcon(c, StatusAssets.DND, right, size, gap, cy, fg, avoid);
+        }
+        if ((mask & 8) != 0 && st.rotationLocked) {
+            right = statusIcon(c, StatusAssets.ROTATION, right, size, gap, cy, fg, avoid);
+        }
+        if ((mask & 2) != 0 && st.headphones) {
+            // The system's own Bluetooth-headset icon: rune + battery bar.
+            int lv = st.headsetBattery >= 0 ? clamp(st.headsetBattery, 5, 100) : 100;
+            int q = Math.max(5, Math.min(100, Math.round(lv / 5f) * 5));
+            String name = String.format(Locale.US, "bt_%02d", q);
+            right = statusIcon(c, name, right, size, gap, cy, fg, avoid);
+        }
+        if ((mask & 4) != 0 && st.alarm) {
+            right = statusIcon(c, StatusAssets.ALARM, right, size, gap, cy, fg, avoid);
+        }
+        if ((mask & 1) != 0) {
+            if (st.ringer == AudioManager.RINGER_MODE_SILENT) {
+                right = statusIcon(c, StatusAssets.SILENT, right, size, gap, cy, fg, avoid);
+            } else if (st.ringer == AudioManager.RINGER_MODE_VIBRATE) {
+                right = statusIcon(c, StatusAssets.VIBRATE, right, size, gap, cy, fg, avoid);
+            }
+        }
+        if ((mask & 32) != 0 && st.vpn) {
+            right = statusIcon(c, StatusAssets.VPN, right, size, gap, cy, fg, avoid);
+        }
+    }
+
+    private static float statusIcon(Canvas c, String name, float right, float size,
+                                    float gap, float cy, int fg, RectF avoid) {
+        float h = size;
+        float w = h * StatusAssets.aspect(name);
+        if (w < h * 0.45f) w = h * 0.45f;
+        float left = right - w;
+        float top = cy - h / 2f;
+        RectF box = new RectF(left, top, left + w, top + h);
+        if (avoid == null || !RectF.intersects(box, avoid)) {
+            StatusAssets.draw(c, name, box, fg);
+        }
+        return left - gap;
+    }
+
+    /** Filled iOS location arrow, pointing north-east. */
+    private static void drawLocation(Canvas c, float cx, float cy, float u, Paint p) {
+        float s = 13f * u / 15f;
+        Path path = new Path();
+        path.moveTo(cx + s * 0.50f, cy - s * 0.50f);
+        path.lineTo(cx - s * 0.50f, cy + s * 0.10f);
+        path.lineTo(cx - s * 0.06f, cy + s * 0.18f);
+        path.lineTo(cx - s * 0.22f, cy + s * 0.50f);
+        path.close();
+        Paint.Style old = p.getStyle();
+        p.setStyle(Paint.Style.FILL_AND_STROKE);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setStrokeWidth(2.2f * u);
+        c.drawPath(path, p);
+        p.setStyle(old);
+    }
+
+    /**
+     * iOS percentage battery, using the exact shell, nub and lightning paths
+     * from the supplied iOS battery vectors. The shell is always solid; the
+     * SF Pro number (or the charging bolt) is punched out of it.
+     *
+     * Normal = foreground, charging = green, Low Power Mode = yellow,
+     * below 20% = red. Like iOS, Low Power Mode wins over everything.
+     */
+    private static void drawBattery(Canvas c, float x, float y, float u, int fg,
+                                    StatusState st, Typeface tf) {
+        final float bodyX = x + 0.7f * u;
+        final float bodyY = y + 0.35f * u;
+        final float bodyW = 27.9f * u;
+        final float bodyH = 14.48f * u;
+        // iOS vector proportions: body 85×45, gap 3, nub 5×13, viewport 93×55.
+        final float nubGap = bodyW * 3f / 85f;
+        final float nubW = bodyW * 5f / 85f;
+        final float nubH = bodyH * 13f / 45f;
+
+        int base = fg;
+        if (st.powerSave) base = YELLOW;
+        else if (st.charging) base = GREEN;
+        else if (st.battery < 20) base = RED;
+        int color = withAlpha(base, Color.alpha(fg));
+
+        int level = clamp(st.battery, 0, 100);
+        if (st.charging) {
+            drawChargeBattery(c, bodyX, bodyY, bodyW, bodyH, u, level, fg, tf);
+            return;
+        }
+        Path body = iosBodyPath(bodyX, bodyY, bodyW, bodyH);
+
+        // SF Pro Text Bold, almost as tall as the shell and slightly condensed.
+        String txt = String.valueOf(level);
+        Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        tp.setTypeface(tf);
+        tp.setTextAlign(Paint.Align.CENTER);
+        tp.setTextScaleX(0.94f);
+        tp.setTextSize(12.9f * u);
+        tp.setStyle(Paint.Style.FILL_AND_STROKE);
+        tp.setStrokeWidth(0.3f * u);
+        tp.setStrokeJoin(Paint.Join.ROUND);
+        float textCx = bodyX + bodyW / 2f;
+        float maxW = bodyW - 4.5f * u;
+        float tw = tp.measureText(txt);
+        if (tw > maxW && tw > 0) {
+            tp.setTextSize(tp.getTextSize() * maxW / tw);
+        }
+        float baseline = bodyY + bodyH / 2f - (tp.ascent() + tp.descent()) / 2f;
+
+        // Every state uses the same proportional fill. Only the normal state
+        // punches the digits through (true cut-out); Low Power Mode and low
+        // battery paint them on top so the colour stays readable.
+        int track = withAlpha(fg, Math.round(255 * 0.32f));
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        int layer = c.saveLayer(bodyX - u, bodyY - u, bodyX + bodyW + u,
+                bodyY + bodyH + u, null);
+
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(track);
+        c.drawPath(body, p);
+
+        if (level > 0) {
+            int save = c.save();
+            c.clipPath(body);
+            p.setColor(color);
+            c.drawRect(bodyX, bodyY,
+                    bodyX + bodyW * level / 100f, bodyY + bodyH, p);
+            c.restoreToCount(save);
+        }
+
+        boolean cutout = !st.powerSave && level >= 20;
+        if (cutout) {
+            Paint clear = new Paint(Paint.ANTI_ALIAS_FLAG);
+            clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+            clear.setColor(0);
+            clear.setTypeface(tf);
+            clear.setTextAlign(Paint.Align.CENTER);
+            clear.setTextScaleX(0.94f);
+            clear.setTextSize(tp.getTextSize());
+            clear.setStyle(Paint.Style.FILL_AND_STROKE);
+            clear.setStrokeWidth(0.3f * u);
+            clear.setStrokeJoin(Paint.Join.ROUND);
+            c.drawText(txt, textCx, baseline, clear);
+        } else {
+            tp.setColor(Color.luminance(color) > 0.6f ? 0xFF000000 : 0xFFFFFFFF);
+            c.drawText(txt, textCx, baseline, tp);
+        }
+        c.restoreToCount(layer);
+
+        // D-shaped nub: follows the fill once nearly full.
+        float nx = bodyX + bodyW + nubGap;
+        float ny = bodyY + (bodyH - nubH) / 2f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(level >= 96 ? color : track);
+        c.drawPath(iosNubPath(nx, ny, nubW, nubH), p);
+    }
+
+    /** Native vivo charging style: translucent body, green level fill, white digits + bolt. */
+    private static void drawChargeBattery(Canvas c, float bodyX, float bodyY,
+                                          float bodyW, float bodyH, float u,
+                                          int level, int fg, Typeface tf) {
+        boolean lightBg = Color.luminance(fg) < 0.5f;
+        int bodyColor = lightBg ? 0x4D000000 : 0x4DFFFFFF;
+        int green = 0xFF34C759;
+        Path body = iosBodyPath(bodyX, bodyY, bodyW, bodyH);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(bodyColor);
+        c.drawPath(body, p);
+        if (level > 0) {
+            int save = c.save();
+            c.clipRect(bodyX, bodyY, bodyX + bodyW * level / 100f, bodyY + bodyH);
+            p.setColor(green);
+            c.drawPath(body, p);
+            c.restoreToCount(save);
+        }
+        p.setColor(bodyColor);
+        float nubGap = bodyW * 3f / 85f;
+        float nubW = bodyW * 5f / 85f;
+        float nubH = bodyH * 13f / 45f;
+        float nx = bodyX + bodyW + nubGap;
+        float ny = bodyY + (bodyH - nubH) / 2f;
+        c.drawPath(iosNubPath(nx, ny, nubW, nubH), p);
+
+        String txt = String.valueOf(level);
+        Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        tp.setTypeface(tf);
+        tp.setTextAlign(Paint.Align.CENTER);
+        tp.setTextScaleX(0.94f);
+        tp.setTextSize(12.9f * u);
+        tp.setStyle(Paint.Style.FILL_AND_STROKE);
+        tp.setStrokeWidth(0.3f * u);
+        tp.setStrokeJoin(Paint.Join.ROUND);
+        tp.setColor(0xFFFFFFFF);
+        float textCx = bodyX + bodyW * 0.40f;
+        float maxW = bodyW * 0.52f;
+        float tw = tp.measureText(txt);
+        if (tw > maxW && tw > 0) tp.setTextSize(tp.getTextSize() * maxW / tw);
+        float baseline = bodyY + bodyH / 2f - (tp.ascent() + tp.descent()) / 2f;
+        c.drawText(txt, textCx, baseline, tp);
+
+        float boltH = bodyH * 0.52f;
+        float boltW = boltH * 29f / 45f;
+        float boltCx = bodyX + bodyW * 0.80f;
+        float boltCy = bodyY + bodyH / 2f;
+        p.setColor(0xFFFFFFFF);
+        c.drawPath(iosBoltPath(boltCx - boltW / 2f, boltCy - boltH / 2f,
+                boltW, boltH), p);
+    }
+
+    /** Body path from iOS stat_battery_horizontal_bg.xml (85×45 in a 93×55 viewport). */
+    private static Path iosBodyPath(float l, float t, float w, float h) {
+        Path raw = new Path();
+        raw.moveTo(0f, 27.5f);
+        raw.cubicTo(0f, 20.511f, 0f, 17.016f, 1.142f, 14.26f);
+        raw.cubicTo(2.664f, 10.584f, 5.584f, 7.664f, 9.26f, 6.142f);
+        raw.cubicTo(12.016f, 5f, 15.511f, 5f, 22.5f, 5f);
+        raw.lineTo(62.5f, 5f);
+        raw.cubicTo(69.489f, 5f, 72.984f, 5f, 75.74f, 6.142f);
+        raw.cubicTo(79.416f, 7.664f, 82.336f, 10.584f, 83.858f, 14.26f);
+        raw.cubicTo(85f, 17.016f, 85f, 20.511f, 85f, 27.5f);
+        raw.cubicTo(85f, 34.489f, 85f, 37.984f, 83.858f, 40.74f);
+        raw.cubicTo(82.336f, 44.416f, 79.416f, 47.336f, 75.74f, 48.858f);
+        raw.cubicTo(72.984f, 50f, 69.489f, 50f, 62.5f, 50f);
+        raw.lineTo(22.5f, 50f);
+        raw.cubicTo(15.511f, 50f, 12.016f, 50f, 9.26f, 48.858f);
+        raw.cubicTo(5.584f, 47.336f, 2.664f, 44.416f, 1.142f, 40.74f);
+        raw.cubicTo(0f, 37.984f, 0f, 34.489f, 0f, 27.5f);
+        raw.close();
+        Matrix m = new Matrix();
+        m.setScale(w / 85f, h / 45f);
+        m.postTranslate(l, t - 5f * (h / 45f));
+        raw.transform(m);
+        return raw;
+    }
+
+    /** Nub path from iOS stat_battery_horizontal_bg.xml (5×13 at x=88). */
+    private static Path iosNubPath(float l, float t, float w, float h) {
+        Path raw = new Path();
+        raw.moveTo(88f, 34f);
+        raw.cubicTo(90.761f, 34f, 93f, 31.09f, 93f, 27.5f);
+        raw.cubicTo(93f, 23.91f, 90.761f, 21f, 88f, 21f);
+        raw.lineTo(88f, 34f);
+        raw.close();
+        Matrix m = new Matrix();
+        m.setScale(w / 5f, h / 13f);
+        m.postTranslate(l - 88f * (w / 5f), t - 21f * (h / 13f));
+        raw.transform(m);
+        return raw;
+    }
+
+    /** Bolt path from iOS stat_battery_horizontal_charge.xml. */
+    private static Path iosBoltPath(float l, float t, float w, float h) {
+        Path raw = new Path();
+        raw.moveTo(28f, 29.99f);
+        raw.cubicTo(28f, 30.379f, 28.137f, 30.705f, 28.412f, 30.967f);
+        raw.cubicTo(28.686f, 31.229f, 29.043f, 31.36f, 29.482f, 31.36f);
+        raw.lineTo(41.111f, 31.36f);
+        raw.lineTo(34.977f, 47.677f);
+        raw.cubicTo(34.771f, 48.201f, 34.734f, 48.651f, 34.864f, 49.027f);
+        raw.cubicTo(34.994f, 49.403f, 35.221f, 49.675f, 35.543f, 49.843f);
+        raw.cubicTo(35.866f, 50.011f, 36.229f, 50.044f, 36.634f, 49.943f);
+        raw.cubicTo(37.039f, 49.843f, 37.413f, 49.584f, 37.756f, 49.168f);
+        raw.lineTo(56.465f, 26.283f);
+        raw.cubicTo(56.822f, 25.84f, 57f, 25.41f, 57f, 24.994f);
+        raw.cubicTo(57f, 24.604f, 56.863f, 24.279f, 56.588f, 24.017f);
+        raw.cubicTo(56.314f, 23.755f, 55.957f, 23.624f, 55.518f, 23.624f);
+        raw.lineTo(43.889f, 23.624f);
+        raw.lineTo(50.023f, 7.307f);
+        raw.cubicTo(50.229f, 6.797f, 50.266f, 6.353f, 50.136f, 5.977f);
+        raw.cubicTo(50.006f, 5.601f, 49.779f, 5.329f, 49.457f, 5.161f);
+        raw.cubicTo(49.134f, 4.994f, 48.771f, 4.957f, 48.366f, 5.051f);
+        raw.cubicTo(47.961f, 5.145f, 47.587f, 5.407f, 47.244f, 5.836f);
+        raw.lineTo(28.535f, 28.701f);
+        raw.cubicTo(28.178f, 29.157f, 28f, 29.587f, 28f, 29.99f);
+        raw.close();
+        Matrix m = new Matrix();
+        m.setScale(w / 29f, h / 45f);
+        m.postTranslate(l - 28f * (w / 29f), t - 5f * (h / 45f));
+        raw.transform(m);
+        return raw;
+    }
+
+    private static void drawCellular(Canvas c, float x, float cy, float u,
+                                     int fg, StatusState st) {
+        int count = clamp(st.simCount, 0, 2);
+        if (count == 0) return;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        if (count >= 2) {
+            // iOS dual-SIM: the data SIM is four bars on top, the second SIM
+            // is four dots underneath. Both rows keep their own level.
+            float barW = 3.6f * u;
+            float gap = 2.2f * u;
+            float[] hs = {3.8f, 5.8f, 7.8f, 9.8f};
+            float barsH = hs[3] * u;
+            float rowGap = 1.2f * u;
+            float dotD = 2.9f * u;
+            float total = barsH + rowGap + dotD;
+            float top = cy - total / 2f;
+            float bottom = top + barsH;
+            int topIdx = clamp(st.dataSim, 0, 1);
+            int botIdx = 1 - topIdx;
+            int topLv = st.simInService[topIdx] ? clamp(st.signal[topIdx], 0, 4) : 0;
+            int botLv = st.simInService[botIdx] ? clamp(st.signal[botIdx], 0, 4) : 0;
+            for (int i = 0; i < 4; i++) {
+                float left = x + i * (barW + gap);
+                float h = hs[i] * u;
+                p.setColor(i < topLv ? fg : dim(fg, 0.30f));
+                c.drawRoundRect(new RectF(left, bottom - h, left + barW, bottom),
+                        barW / 2f, barW / 2f, p);
+                float dotCx = left + barW / 2f;
+                float dotCy = bottom + rowGap + dotD / 2f;
+                p.setColor(i < botLv ? fg : dim(fg, 0.30f));
+                c.drawCircle(dotCx, dotCy, dotD / 2f, p);
+            }
+            return;
+        }
+
+        // Single SIM: four tall bars, same as the SF Symbol bitmap.
+        float barW = 4.0f * u;
+        float gap = 2.1f * u;
+        float[] hs = {5.5f, 8f, 10.5f, 13f};
+        float rowH = hs[3] * u;
+        float top = cy - rowH / 2f;
+        int lv = st.simInService[0] ? clamp(st.signal[0], 0, 4) : 0;
+        for (int i = 0; i < 4; i++) {
+            float left = x + i * (barW + gap);
+            p.setColor(i < lv ? fg : dim(fg, 0.30f));
+            float h = hs[i] * u;
+            c.drawRoundRect(new RectF(left, top + rowH - h, left + barW, top + rowH),
+                    barW / 2f, barW / 2f, p);
+        }
+    }
+
+    private static void drawWifi(Canvas c, float x, float y, float u, int fg, int level) {
+        float w = 15f * u;
+        float h = 11f * u;
+        float cx = x + w / 2f;
+        float cy = y + h;
+        int lv = clamp(level, 1, 3);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.75f * u);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        float[] radii = {2.8f, 5.6f, 8.4f};
+        for (int i = 0; i < radii.length; i++) {
+            float rr = radii[i] * u;
+            p.setColor(dim(fg, i < lv ? 1f : 0.26f));
+            c.drawArc(new RectF(cx - rr, cy - rr, cx + rr, cy + rr), 225f, 90f, false, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(fg);
+        c.drawCircle(cx, cy - 1.0f * u, 1.2f * u, p);
+    }
+
+    private static void drawPlane(Canvas c, float cx, float cy, float u, int fg) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(fg);
+        Path path = new Path();
+        float s = u * 0.93f;
+        cy -= 0.8f * s;
+        path.moveTo(cx, cy - 7f * s);
+        path.lineTo(cx + 1.7f * s, cy - 1.8f * s);
+        path.lineTo(cx + 7f * s, cy + 1.1f * s);
+        path.lineTo(cx + 7f * s, cy + 2.8f * s);
+        path.lineTo(cx + 1.7f * s, cy + 2.1f * s);
+        path.lineTo(cx + 1.7f * s, cy + 5.7f * s);
+        path.lineTo(cx + 3.9f * s, cy + 7.2f * s);
+        path.lineTo(cx + 3.9f * s, cy + 8.6f * s);
+        path.lineTo(cx, cy + 7.8f * s);
+        path.lineTo(cx - 3.9f * s, cy + 8.6f * s);
+        path.lineTo(cx - 3.9f * s, cy + 7.2f * s);
+        path.lineTo(cx - 1.7f * s, cy + 5.7f * s);
+        path.lineTo(cx - 1.7f * s, cy + 2.1f * s);
+        path.lineTo(cx - 7f * s, cy + 2.8f * s);
+        path.lineTo(cx - 7f * s, cy + 1.1f * s);
+        path.lineTo(cx - 1.7f * s, cy - 1.8f * s);
+        path.close();
+        c.drawPath(path, p);
+    }
+
+    private static Path boltPath(float cx, float cy, float size) {
+        float h = size;
+        Path path = new Path();
+        path.moveTo(cx + h * 0.14f, cy - h * 0.52f);
+        path.lineTo(cx - h * 0.32f, cy + h * 0.07f);
+        path.lineTo(cx - h * 0.02f, cy + h * 0.07f);
+        path.lineTo(cx - h * 0.13f, cy + h * 0.52f);
+        path.lineTo(cx + h * 0.33f, cy - h * 0.10f);
+        path.lineTo(cx + h * 0.03f, cy - h * 0.10f);
+        path.close();
+        return path;
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | (clamp(alpha, 0, 255) << 24);
+    }
+
+    private static int dim(int color, float f) {
+        return withAlpha(color, (int) (Color.alpha(color) * f));
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+}

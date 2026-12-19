@@ -1,0 +1,32 @@
+# 构建产物
+build/
+.gradle/
+*.apk
+*.apk.idsig
+*.idsig
+local.properties
+
+# 签名（不要把 keystore 和密码提交进仓库）
+keystore.jks
+*.jks
+*.keystore
+keystore.properties
+
+# 内部文档 / 预览产物
+reports/
+preview*.png
+tools/__pycache__/
+
+# 非开源素材（版权原因不随仓库分发，自行放到对应路径）
+assets/fonts/SF-Pro-Text-*.otf
+assets/status/*.png
+assets/signal/sf/
+assets/signal/vivo/
+assets/wifi/sf/
+assets/wifi/color/
+assets/wifi/white/
+assets/location/location.png
+
+# IDE / Kotlin
+.kotlin/
+.idea/

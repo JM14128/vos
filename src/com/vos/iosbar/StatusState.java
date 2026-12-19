@@ -1,0 +1,54 @@
+package com.vos.iosbar;
+
+/** Snapshot of everything the bar needs to draw. */
+public final class StatusState {
+    public String time = "9:41";
+    public String date = "";
+    public String netType = "";          // 当前数据卡制式：5G / 4G / 3G / 2G
+    public String carrier = "";
+    public int battery = 100;
+    public boolean charging = false;
+    public boolean powerSave = false;
+    public int ringer = 2;              // 0 silent, 1 vibrate, 2 normal
+    public boolean alarm = false;
+    public boolean headphones = false;
+    public boolean headsetBt = false;
+    public int headsetBattery = -1;
+    public boolean rotationLocked = false;
+    public boolean dnd = false;
+    public boolean vpn = false;
+    public boolean wifi = false;
+    public boolean locationActive = false; // 有应用正在使用定位时显示 iOS 定位箭头
+    public int wifiLevel = 3;            // 1..3，按真实 RSSI 映射
+    public int wifiRssi = -100;
+    public boolean airplane = false;
+    public boolean hasSim = false;
+    public boolean mobileData = false;
+    public int simCount = 0;             // 0..2
+    public int[] signal = {0, 0};        // 每张卡 0..4
+    public boolean[] simInService = {false, false};
+    public String[] simType = {"", ""};
+    public int dataSim = 0;              // 数据卡下标，用于对齐 5G 标签
+
+    public void copyFrom(StatusState o) {
+        time = o.time;
+        date = o.date;
+        netType = o.netType;
+        carrier = o.carrier;
+        battery = o.battery;
+        charging = o.charging;
+        powerSave = o.powerSave;
+        wifi = o.wifi;
+        locationActive = o.locationActive;
+        wifiLevel = o.wifiLevel;
+        wifiRssi = o.wifiRssi;
+        airplane = o.airplane;
+        hasSim = o.hasSim;
+        mobileData = o.mobileData;
+        simCount = o.simCount;
+        signal = o.signal.clone();
+        simInService = o.simInService.clone();
+        simType = o.simType.clone();
+        dataSim = o.dataSim;
+    }
+}

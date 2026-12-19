@@ -1,0 +1,1878 @@
+/*
+ * 约束简报（refactoring-ui Workflow B 第 1–3 步留痕，改动前先定rank）
+ *
+ * 内容排序：
+ *   一级 = 当前页的分组卡片（行标题 ItemTitle 16sp/500）
+ *   二级 = 分组标题 GroupTitle 12sp/500、行摘要 ItemSummary 13sp/400、行右数值 ItemValue 14sp/400
+ *   三级 = 分组脚注 / 页面脚注 12sp/400
+ *   每页只有一个主动作：主页无动作（只读）；功能页无动作（入口）；二级页 = 该功能的总开关行；设置页 = 重启系统界面
+ *
+ * 取值来源（全部来自 COUI，不自造）：
+ *   字号字重 = CouiTextKind；间距 = CouiPageDefaults（horizontalMargin 16 / rowPadding 16 /
+ *   contentPadding 10 / groupSpacing 16 / rowMinHeight 48 / iconSize 24）；颜色 = CouiPageDefaults.themeColors()
+ *   行尾箭头 = 12×24dp，浅色 0x42000000 / 深色 0x4DFFFFFF（官方 Demo 数值）
+ *   唯一写死颜色 = 破坏性确认按钮，日/夜各一套（destructiveActionColors）
+ *
+ * 结构顺序：先层级（页签 + 二级页）→ 布局（边距对齐）→ 字体 → 颜色 → 层次 → 图标与细节。
+ */
+package com.vos.iosbar
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.DisposableEffect
+import android.widget.ImageView
+import com.joelau.notifyisland.NotifySettings
+import androidx.compose.ui.unit.dp
+import com.itos.coui.checkbox.Checkbox
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiDialogActionColors
+import com.itos.coui.dialog.CouiDialogActionStyle
+import com.itos.coui.dialog.CouiDialogDefaults
+import com.itos.coui.dialog.CouiDialogPlacement
+import com.itos.coui.dialog.Dialog
+import com.itos.coui.dialog.LoadingDialog
+import com.itos.coui.effect.couiButtonFeedback
+import com.itos.coui.icons.CouiIcons
+import com.itos.coui.input.CouiHapticFeedback
+import com.itos.coui.input.performCouiHapticFeedback
+import com.itos.coui.layout.CouiPageColors
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Footer
+import com.itos.coui.layout.Group
+import com.itos.coui.layout.Item
+import com.itos.coui.layout.Scaffold
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
+import com.itos.coui.menu.couiMenuAnchor
+import com.itos.coui.menu.rememberCouiMenuAnchor
+import com.itos.coui.menu.rememberCouiWindowBackdrop
+import com.itos.coui.navigation.CouiNavigationBarAction
+import com.itos.coui.navigation.CouiNavigationBarDefaults
+import com.itos.coui.navigation.CouiNavigationItem
+import com.itos.coui.navigation.NavigationBar
+import com.itos.coui.scroll.couiVerticalScroll
+import com.itos.coui.scroll.rememberCouiOverscrollEffect
+import com.itos.coui.shape.CouiCapsuleShape
+import com.itos.coui.search.SearchBar
+import com.itos.coui.search.rememberCouiSearchBarState
+import com.itos.coui.slider.Slider
+import com.itos.coui.switch.Switch
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
+import com.itos.coui.theme.CouiTheme
+import com.itos.coui.topappbar.CouiTopAppBarDefaults
+import com.itos.coui.topappbar.CollapsingTopAppBar
+import com.itos.coui.topappbar.TopAppBar
+import com.itos.coui.topappbar.TopAppBarButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+private val MODE_LABELS = listOf(
+    "空", "标题", "歌手", "专辑", "标题 - 歌手", "标题 + 歌手", "标题 + 歌手·专辑", "歌词（+下一句）",
+)
+
+private const val APP_NAME = "Vos"
+private const val VERSION = "v4.06"
+private const val DEVELOPER = "SeemlyShoe"
+private const val PROFILE_URL = "https://www.coolapk.com/u/28510540"
+private const val COOLAPK_URI = "coolmarket://u/28510540"
+
+class SettingsActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        installCrashLog()
+        Remote.listen { }
+        // 界面首帧就会读通知岛的设置（主页的开关状态），必须在 setContent 之前初始化，
+        // 否则 NotifySettings.prefs() 还是 null，直接空指针崩。
+        NotifySettings.init(this)
+        setContent {
+            CouiTheme(darkTheme = isSystemInDarkTheme()) {
+                ProvideCouiMenuBackdrop { source ->
+                    Box(Modifier.fillMaxSize().then(source)) {
+                        Shell()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        NotifySettings.dispose()
+        super.onDestroy()
+    }
+
+    /** 崩了留个栈：一份在应用外部文件目录，一份在 Download/DSH-Go/iOSBar（那边能直接读到）。 */
+    private fun installCrashLog() = installCrashLog(this)
+}
+
+/** 两个 Activity 共用：崩了留个栈。 */
+private fun installCrashLog(ctx: android.content.Context) {
+    {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            val text = "=== " + java.util.Date() + " thread=" + t.name + "\n" +
+                android.util.Log.getStackTraceString(e) + "\n"
+            runCatching {
+                val dir = ctx.getExternalFilesDir(null)
+                if (dir != null) java.io.File(dir, "crash.txt").appendText(text)
+            }
+            runCatching {
+                val uri = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                ctx.contentResolver.delete(
+                    uri,
+                    android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=?",
+                    arrayOf("Vos-crash.txt"),
+                )
+                val cv = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "Vos-crash.txt")
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/DSH-Go/iOSBar")
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                }
+                val out = ctx.contentResolver.insert(uri, cv)
+                if (out != null) ctx.contentResolver.openOutputStream(out)?.use { it.write(text.toByteArray()) }
+            }
+            prev?.uncaughtException(t, e)
+        }
+    }
+}
+
+/** 二级页宿主：独立 Activity，系统自带转场（和 COUI Demo 的 DemoSecondaryActivity 一样）。 */
+class DetailActivity : ComponentActivity() {
+    companion object { const val EXTRA_DETAIL = "detail" }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        installCrashLog(this)
+        NotifySettings.init(this)
+        val name = intent.getStringExtra(EXTRA_DETAIL)
+        val detail = name?.let { runCatching { Detail.valueOf(it) }.getOrNull() }
+        if (detail == null) {
+            finish()
+            return
+        }
+        setContent {
+            CouiTheme(darkTheme = isSystemInDarkTheme()) {
+                ProvideCouiMenuBackdrop { source ->
+                    Box(Modifier.fillMaxSize().then(source)) {
+                        DetailHost(detail, onBack = { finish() })
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        NotifySettings.dispose()
+        super.onDestroy()
+    }
+}
+
+@Composable
+private fun DetailHost(detail: Detail, onBack: () -> Unit) {
+    val colors = CouiPageDefaults.themeColors()
+    var ready by remember { mutableStateOf(Remote.ready()) }
+    var appsOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        Remote.listen { ready = Remote.ready() }
+        while (true) {
+            Remote.refresh()
+            ready = Remote.ready()
+            delay(1000)
+        }
+    }
+    if (appsOpen) {
+        NotifyAppsPage(colors = colors, onBack = { appsOpen = false })
+    } else {
+        DetailPage(
+            detail = detail,
+            colors = colors,
+            ready = ready,
+            onBack = onBack,
+            onRestart = {},
+            onOpenProfile = {},
+            onOpenApps = { appsOpen = true },
+            onResult = { _, _ -> },
+        )
+    }
+}
+
+private enum class Tab(val title: String) {
+    Home("主页"),
+    Features("功能"),
+    Settings("设置"),
+}
+
+/** 二级页：功能入口与开源声明。 */
+private enum class Detail(val title: String) {
+    StatusBar("状态栏"),
+    Island("原子岛样式"),
+    Lyrics("原子岛歌词"),
+    NotifyIsland("原子岛通知"),
+    Licenses("开源声明"),
+}
+
+@Composable
+private fun Shell() {
+    val colors = CouiPageDefaults.themeColors()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dark = isSystemInDarkTheme()
+    val backdrop = rememberCouiWindowBackdrop()
+    val material = remember(backdrop, dark) {
+        if (CouiDialogDefaults.isMaterialSupported() && backdrop != null) {
+            CouiDialogDefaults.material(dark)
+        } else {
+            null
+        }
+    }
+
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val searchState = rememberCouiSearchBarState(tabs_searching(tab, searching))
+    var restartAsk by remember { mutableStateOf(false) }
+    var rootAsk by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    // 跨进程状态：每秒取一次，界面只读展示（未连接时所有写入控件置灰，避免"翻了开关其实没写"）
+    var ready by remember { mutableStateOf(Remote.ready()) }
+    var barOn by remember { mutableStateOf(Remote.flag("enabled", true)) }
+    var glassOn by remember { mutableStateOf(Remote.flag("island_glass_on", true)) }
+    var lyricOn by remember { mutableStateOf(Remote.flag("island_lyric_on", true)) }
+    // 原子岛通知：设置存在他们自己的远程偏好组里，状态靠 ping 广播回执
+    var notifyOn by remember { mutableStateOf(NotifySettings.enabled()) }
+    var statusTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) {
+        val listener = NotifySettings.StatusListener { statusTick++ }
+        NotifySettings.addStatusListener(listener)
+        onDispose { NotifySettings.removeStatusListener(listener) }
+    }
+    LaunchedEffect(Unit) {
+        Remote.listen { ready = Remote.ready() }
+        while (true) {
+            Remote.refresh()
+            ready = Remote.ready()
+            barOn = Remote.flag("enabled", true)
+            glassOn = Remote.flag("island_glass_on", true)
+            lyricOn = Remote.flag("island_lyric_on", true)
+            notifyOn = NotifySettings.enabled()
+            delay(1000)
+        }
+    }
+
+    val tabs = Tab.entries
+    // 底栏图标：只有主页换成图标集里的房屋（未选中描边、选中填充）；
+    // 功能用库里的四宫格、设置用库里的齿轮。
+    val icons = listOf(
+        ImageVector.vectorResource(R.drawable.ic_set_01_house) to
+            ImageVector.vectorResource(R.drawable.ic_set_01_house_filled),
+        CouiIcons.Filled.Grid to CouiIcons.Filled.Grid,
+        CouiIcons.Outlined.Setting to CouiIcons.Filled.Setting,
+    )
+
+    val askRestart: () -> Unit = {
+        if (!checking) {
+            checking = true
+            scope.launch {
+                val ok = hasRoot()
+                checking = false
+                if (ok) restartAsk = true else rootAsk = true
+            }
+        }
+    }
+    // 二级页走独立 Activity（和 COUI Demo 的 DemoSecondaryActivity 一样）：系统自带转场，
+    // 不在同一个 Activity 里同时组合两个页面，切换更顺。
+    val open: (Detail) -> Unit = { d ->
+        context.startActivity(
+            Intent(context, DetailActivity::class.java).putExtra(DetailActivity.EXTRA_DETAIL, d.name)
+        )
+    }
+
+    BackHandler(enabled = searching) {
+        searching = false
+        query = ""
+    }
+
+        val scrollState = rememberScrollState()
+        val localDensity = LocalDensity.current
+        val behavior = CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(
+            canScroll = { scrollState.maxValue > 0 },
+        )
+        Scaffold(
+            modifier = Modifier.fillMaxSize().nestedScroll(behavior.nestedScrollConnection),
+            containerColor = colors.background,
+            topBar = {
+                // 照官方 DemoApp 主页签：CollapsingTopAppBar 的标题是 String，由库自己画，
+                // 展开/收起的字号动画都由库负责（LargeTopAppBar 的标题槽在这版拿不到展开样式）
+                CollapsingTopAppBar(
+                    state = behavior.state,
+                    searchState = searchState,
+                    title = tabs[tab].title,
+                    color = colors.title,
+                    dark = dark,
+                ) {
+                    if (tabs[tab] == Tab.Features) {
+                        SearchBar(
+                            state = searchState,
+                            query = query,
+                            onQueryChange = { query = it },
+                            onExpandedChange = { searching = it; if (!it) query = "" },
+                            onSearch = {},
+                            placeholder = "搜索功能",
+                            cancelText = "取消",
+                            clearDescription = "清除",
+                            dark = dark,
+                        )
+                    }
+                }
+            },
+            bottomBar = {
+                NavigationBar(
+                    items = tabs.mapIndexed { i, t ->
+                        CouiNavigationItem(t.title, icons[i].first, icons[i].second)
+                    },
+                    selectedIndex = tab,
+                    visible = true,
+                    rightAction = CouiNavigationBarAction(
+                        icon = CouiIcons.Outlined.WandSpark,
+                        contentDescription = "重启系统界面",
+                        onClick = { askRestart() },
+                        visible = true,
+                        style = CouiNavigationBarDefaults.coloredActionStyle(),
+                    ),
+                    onSelection = { tab = it },
+                )
+            },
+        ) { padding ->
+            val contentPadding = remember(behavior, padding, localDensity) {
+                behavior.state.contentPadding(padding, localDensity)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .couiVerticalScroll(scrollState, overscrollEffect = rememberCouiOverscrollEffect())
+                    .padding(contentPadding)
+                    .consumeWindowInsets(padding)
+                    .padding(bottom = CouiPageDefaults.groupSpacing),
+            ) {
+                if (!ready && tabs[tab] != Tab.Home) NotConnectedCard(colors)
+                when (tabs[tab]) {
+                    Tab.Home -> HomePage(
+                        colors = colors,
+                        ready = ready,
+                        barOn = barOn,
+                        glassOn = glassOn,
+                        lyricOn = lyricOn,
+                        notifyOn = notifyOn,
+                        statusTick = statusTick,
+                        onRefreshNotify = { NotifySettings.refresh() },
+                        onOpen = open,
+                    )
+                    Tab.Features -> FeaturesPage(colors = colors, query = query, onOpen = open)
+                    Tab.Settings -> SettingsPage(
+                        colors = colors,
+                        ready = ready,
+                        checking = checking,
+                        onRestart = askRestart,
+                        onOpenProfile = { openProfile(context) },
+                        onOpenLicenses = { open(Detail.Licenses) },
+                        onResult = { title, message -> result = title to message },
+                    )
+                }
+            }
+        }
+
+    // 已授权 root：居中确认
+    Dialog(
+        visible = restartAsk,
+        onDismissRequest = { restartAsk = false },
+        placement = CouiDialogPlacement.Center,
+        title = "重启系统界面？",
+        message = "只重启状态栏所在的系统界面，不是重启手机，也不会清除任何数据。屏幕会闪一下，几秒后自动恢复。",
+        confirmAction = CouiDialogAction(
+            text = "重启",
+            onClick = {
+                restartAsk = false
+                restartSystemUi()
+            },
+            style = CouiDialogActionStyle.Primary,
+            colors = destructiveActionColors(dark),
+        ),
+        dismissAction = CouiDialogAction(text = "取消", onClick = { restartAsk = false }),
+        material = material,
+        backdrop = backdrop,
+    )
+
+    // 没有 root：底部确认
+    Dialog(
+        visible = rootAsk,
+        onDismissRequest = { rootAsk = false },
+        placement = CouiDialogPlacement.Bottom,
+        title = "需要 root 权限",
+        message = "重启系统界面（不是重启手机）需要超级用户权限。请在 KernelSU、Magisk 或 APatch 里给「$APP_NAME」授权后重试。",
+        confirmAction = CouiDialogAction(text = "知道了", onClick = { rootAsk = false }),
+        material = material,
+        backdrop = backdrop,
+    )
+
+    // 备份/恢复/导出/隐藏图标的结果：成功与失败用标题区分，不再靠平台 Toast
+    val shown = result
+    Dialog(
+        visible = shown != null,
+        onDismissRequest = { result = null },
+        placement = CouiDialogPlacement.Center,
+        title = shown?.first ?: "",
+        message = shown?.second ?: "",
+        confirmAction = CouiDialogAction(text = "知道了", onClick = { result = null }),
+        material = material,
+        backdrop = backdrop,
+    )
+
+    LoadingDialog(
+        visible = checking,
+        message = "正在检查 root 权限…",
+        material = material,
+        backdrop = backdrop,
+    )
+}
+
+// ---------- 通用行（照官方 DemoPreferenceRows 写法） ----------
+
+/** 图标：alpha24 没有公开的 COUI Icon 组件，用 foundation Image 画，矢量路径是纯黑所以必须显式染色。 */
+@Composable
+private fun Glyph(
+    vector: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+) {
+    Image(
+        imageVector = vector,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        // tint 为 Unspecified 时不能套 colorFilter：ColorFilter.tint(未指定色) 会把图标染成全透明
+        colorFilter = if (tint == Color.Unspecified) null else ColorFilter.tint(tint),
+    )
+}
+
+@Composable
+private fun chevronTint(): Color = Color(if (CouiTheme.isDark) 0x4DFFFFFF else 0x42000000)
+
+/** 行骨架：标题/摘要/尾部三槽，禁用时文字手动切 colors.disabled（库只控点击反馈）。 */
+@Composable
+private fun RowScaffold(
+    modifier: Modifier = Modifier,
+    title: String,
+    summary: String? = null,
+    enabled: Boolean = true,
+    icon: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(
+        horizontal = CouiPageDefaults.rowPadding,
+        vertical = CouiPageDefaults.contentPadding,
+    ),
+    trailing: @Composable () -> Unit = {},
+) {
+    val colors = CouiPageDefaults.themeColors()
+    Item(
+        modifier = modifier,
+        icon = icon,
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = contentPadding,
+        title = {
+            Text(
+                text = title,
+                kind = CouiTextKind.ItemTitle,
+                color = if (enabled) colors.title else colors.disabled,
+                textAlign = TextAlign.Start,
+            )
+        },
+        summary = summary?.takeIf { it.isNotEmpty() }?.let { text ->
+            @Composable {
+                Text(
+                    text = text,
+                    kind = CouiTextKind.ItemSummary,
+                    color = if (enabled) colors.summary else colors.disabled,
+                    textAlign = TextAlign.Start,
+                )
+            }
+        },
+        trailing = trailing,
+    )
+}
+
+/** 整行开关：行负责点击与语义，滑块只保留拖动，两者共用同一个 interactionSource。 */
+@Composable
+private fun SwitchRow(
+    title: String,
+    summary: String?,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) {
+    val dark = CouiTheme.isDark
+    val view = LocalView.current
+    val source = remember { MutableInteractionSource() }
+    RowScaffold(
+        modifier = Modifier
+            .couiButtonFeedback(dark, source, enabled, list = true)
+            .toggleable(checked, source, null, enabled, Role.Switch) { target ->
+                view.performCouiHapticFeedback(CouiHapticFeedback.Switch)
+                onChange(target)
+            },
+        title = title,
+        summary = summary,
+        enabled = enabled,
+    ) {
+        Switch(
+            modifier = Modifier.padding(start = 16.dp),
+            checked = checked,
+            onCheckedChange = null,
+            dark = dark,
+            enabled = enabled,
+            interactionSource = source,
+            onDragCheckedChange = onChange,
+        )
+    }
+}
+
+/** 行尾数值：官方写法——最大 162dp、末尾对齐、最多两行省略、颜色用 summary。 */
+@Composable
+private fun RowValue(
+    text: String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    maxWidth: androidx.compose.ui.unit.Dp = 162.dp,
+) {
+    val colors = CouiPageDefaults.themeColors()
+    Text(
+        text = text,
+        kind = CouiTextKind.ItemValue,
+        color = if (enabled) colors.summary else colors.disabled,
+        textAlign = TextAlign.End,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.widthIn(max = maxWidth).padding(start = 16.dp),
+    )
+}
+
+@Composable
+private fun RowChevron(enabled: Boolean = true) {
+    Glyph(
+        vector = CouiIcons.Filled.Next,
+        tint = if (enabled) chevronTint() else CouiPageDefaults.themeColors().disabled,
+        modifier = Modifier.padding(start = 4.dp).size(width = 12.dp, height = 24.dp),
+    )
+}
+
+/** 行尾只有右箭头，点了进下一级或执行动作。 */
+@Composable
+private fun LinkRow(
+    title: String,
+    summary: String?,
+    enabled: Boolean = true,
+    icon: (@Composable () -> Unit)? = null,
+    minHeight: androidx.compose.ui.unit.Dp? = null,
+    onClick: () -> Unit,
+) {
+    RowScaffold(
+        modifier = if (minHeight != null) Modifier.heightIn(min = minHeight) else Modifier,
+        title = title,
+        summary = summary,
+        enabled = enabled,
+        icon = icon,
+        onClick = onClick,
+    ) {
+        RowChevron(enabled)
+    }
+}
+
+/** 左标题 · 右值的纯信息行（没有 onClick 就不画箭头）。 */
+@Composable
+private fun InfoRow(title: String, value: String, enabled: Boolean = true) {
+    RowScaffold(title = title, enabled = enabled) {
+        RowValue(value, enabled)
+    }
+}
+
+/** 行尾显示当前值的菜单行。 */
+@Composable
+private fun <T> PickerRow(
+    title: String,
+    summary: String? = null,
+    valueText: String,
+    items: List<CouiMenuItem<T>>,
+    enabled: Boolean = true,
+    onSelect: (T) -> Unit,
+) {
+    val anchor = rememberCouiMenuAnchor()
+    val dark = CouiTheme.isDark
+    val source = remember { MutableInteractionSource() }
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        RowScaffold(
+            modifier = Modifier
+                .couiMenuAnchor(anchor)
+                .couiButtonFeedback(dark, source, enabled, list = true, hoverLocked = expanded)
+                .clickable(source, null, enabled, role = Role.Button) { anchor.open { expanded = true } },
+            title = title,
+            summary = summary,
+            enabled = enabled,
+        ) {
+            RowValue(valueText, enabled)
+            Glyph(
+                vector = CouiIcons.Outlined.Popup,
+                tint = if (enabled) chevronTint() else CouiPageDefaults.themeColors().disabled,
+                modifier = Modifier.padding(start = 4.dp).size(width = 14.dp, height = 24.dp),
+            )
+        }
+        Menu(
+            anchor = anchor,
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            items = items,
+            onItemClick = { item ->
+                expanded = false
+                onSelect(item.value)
+            },
+            showSelectionCheckmark = true,
+        )
+    }
+}
+
+/**
+ * 滑块块：标题行 + 滑块。行右数值就是「恢复默认」入口，
+ * 用第三档动作处理：可点、有 role、有无障碍描述、热区拉开。
+ */
+@Composable
+private fun SliderBlock(
+    title: String,
+    summary: String? = null,
+    valueText: String,
+    pos: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    enabled: Boolean = true,
+    onChange: (Float) -> Unit,
+    onFinish: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val colors = CouiPageDefaults.themeColors()
+    RowScaffold(title = title, summary = summary, enabled = enabled) {
+        Text(
+            text = valueText,
+            kind = CouiTextKind.ItemValue,
+            color = if (enabled) colors.summary else colors.disabled,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier
+                .padding(start = 16.dp)
+                .clickable(enabled = enabled, onClickLabel = "恢复默认", role = Role.Button) { onReset() }
+                .semantics { contentDescription = "恢复默认" }
+                .padding(vertical = 12.dp),
+        )
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = CouiPageDefaults.rowPadding)
+            .padding(bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Slider(
+            modifier = Modifier.weight(1f).semantics { contentDescription = title },
+            value = pos,
+            onValueChange = onChange,
+            dark = CouiTheme.isDark,
+            enabled = enabled,
+            shape = CouiCapsuleShape,
+            valueRange = range,
+            steps = steps,
+            showTickMarks = false,
+            onValueChangeFinished = onFinish,
+        )
+    }
+}
+
+@Composable
+private fun NotConnectedCard(colors: CouiPageColors) {
+    Group(colors = colors) {
+        RowScaffold(
+            title = "未连接到 LSPosed",
+            summary = "当前设置不会生效，框架服务接上后自动恢复。",
+        )
+    }
+}
+
+private fun destructiveActionColors(dark: Boolean): CouiDialogActionColors =
+    if (dark) {
+        // 深色：surface = destructive(#FF6C61) 16% 压 #1E1E1E，content = destructive → 4.70:1
+        CouiDialogActionColors(
+            surface = Color(0xFF422A29),
+            content = Color(0xFFFF6C61),
+            disabledSurface = Color(0xFF2E2E2E),
+            disabledContent = Color(0xFF757575),
+        )
+    } else {
+        CouiDialogActionColors(
+            surface = Color(0xFFFFD9D9),
+            content = Color(0xFFB3261E),
+            disabledSurface = Color(0xFFF3E4E3),
+            disabledContent = Color(0xFF9E9E9E),
+        )
+    }
+
+// ---------- 主页（只读） ----------
+
+// ---------- 原子岛通知 ----------
+@Composable
+private fun NotifyDetail(colors: CouiPageColors, ready: Boolean, onOpenApps: () -> Unit) {
+    var enabled by remember { mutableStateOf(NotifySettings.enabled()) }
+    var scopeCount by remember { mutableIntStateOf(NotifySettings.scopePackages().size) }
+    var leftDisplay by remember { mutableStateOf(NotifySettings.leftDisplay()) }
+    var rightDisplay by remember { mutableStateOf(NotifySettings.rightDisplay()) }
+    var showCount by remember { mutableStateOf(NotifySettings.showCount()) }
+    var wide by remember { mutableStateOf(NotifySettings.wide()) }
+    var customBg by remember { mutableStateOf(NotifySettings.customBg()) }
+    var callIsland by remember { mutableStateOf(NotifySettings.callIsland()) }
+    var callAvatar by remember { mutableStateOf(NotifySettings.callContactAvatar()) }
+    var callAll by remember { mutableStateOf(NotifySettings.callIslandAll()) }
+    var settle by remember { mutableFloatStateOf(NotifySettings.callSettleMs().toFloat()) }
+    var pickup by remember { mutableStateOf(NotifySettings.pickupCode()) }
+    var charging by remember { mutableStateOf(NotifySettings.chargingPinned()) }
+    var permanent by remember { mutableStateOf(NotifySettings.permanent()) }
+    var seconds by remember { mutableFloatStateOf(NotifySettings.showSeconds().toFloat()) }
+
+    Group(colors = colors) {
+        SwitchRow("原子岛通知", "让选中应用的消息显示在原子岛", enabled, ready) { v ->
+            NotifySettings.setEnabled(v)
+            enabled = v
+        }
+    }
+
+    Group(title = "消息岛 · 内容", colors = colors) {
+        LinkRow(
+            title = "选择应用",
+            summary = "已选择 $scopeCount 个应用",
+            enabled = ready,
+            onClick = onOpenApps,
+        )
+        Divider()
+        PickerRow(
+            title = "左侧显示",
+            summary = "优先显示联系人头像，取不到时退回应用图标",
+            valueText = if (leftDisplay == "avatar") "联系人头像" else "应用图标",
+            items = listOf(
+                CouiMenuItem(value = "avatar", text = "联系人头像", selected = leftDisplay == "avatar"),
+                CouiMenuItem(value = "icon", text = "应用图标", selected = leftDisplay != "avatar"),
+            ),
+            enabled = ready,
+        ) { v ->
+            NotifySettings.setLeftDisplay(v)
+            leftDisplay = v
+        }
+        Divider()
+        PickerRow(
+            title = "右侧显示",
+            summary = "选消息内容时，联系人名字自动放到左侧",
+            valueText = if (rightDisplay == "content") "消息内容" else "联系人名字",
+            items = listOf(
+                CouiMenuItem(value = "name", text = "联系人名字", selected = rightDisplay != "content"),
+                CouiMenuItem(value = "content", text = "消息内容", selected = rightDisplay == "content"),
+            ),
+            enabled = ready,
+        ) { v ->
+            NotifySettings.setRightDisplay(v)
+            rightDisplay = v
+        }
+        Divider()
+        SwitchRow("未读数量", "在消息岛右侧显示消息数量", showCount, ready) { v ->
+            NotifySettings.setShowCount(v)
+            showCount = v
+        }
+        Divider()
+        SwitchRow("固定原子岛长度", "使用固定的胶囊尺寸，关闭后按内容自动适应；超出可用宽度的文字滚动显示", wide, ready) { v ->
+            NotifySettings.setWide(v)
+            wide = v
+        }
+    }
+
+    Group(title = "消息岛 · 外观", colors = colors) {
+        SwitchRow("自定义原子岛背景", "开启后胶囊按发送人头像或应用图标的环境色绘制，展开卡片沿用取色渐变；关闭后完全使用系统原生原子岛背景", customBg, ready) { v ->
+            NotifySettings.setCustomBg(v)
+            customBg = v
+        }
+    }
+
+    Group(title = "通话岛", colors = colors) {
+        SwitchRow("通话上岛", "语音或视频通话时，左侧显示联系人与头像、右侧实时显示通话时长，通话结束自动撤岛", callIsland, ready) { v ->
+            NotifySettings.setCallIsland(v)
+            callIsland = v
+        }
+        Divider()
+        SwitchRow("显示联系人头像", "优先使用通话通知带出的联系人头像，取不到时退回应用图标；关闭后始终显示应用图标", callAvatar, ready && callIsland) { v ->
+            NotifySettings.setCallContactAvatar(v)
+            callAvatar = v
+        }
+        Divider()
+        SwitchRow("所有应用通话上岛", "除系统电话外，任何占用语音通话通道的应用都会上岛；关闭后仅微信、QQ、TIM 上岛", callAll, ready && callIsland) { v ->
+            NotifySettings.setCallIslandAll(v)
+            callAll = v
+        }
+        Divider()
+        SliderBlock(
+            title = "计时延迟",
+            summary = "对方接听后延迟多久才开始计时，调大可让两端显示对齐",
+            valueText = "${settle.roundToInt()} 毫秒",
+            pos = settle,
+            range = 0f..800f,
+            steps = 15,
+            enabled = ready && callIsland,
+            onChange = { settle = it },
+            onFinish = { NotifySettings.setCallSettleMs(settle.roundToInt()) },
+            onReset = { settle = 300f; NotifySettings.setCallSettleMs(300) },
+        )
+    }
+
+    Group(title = "取件码岛", colors = colors) {
+        SwitchRow("自动识别取件码", "识别到取件码后常驻原子岛；点开卡片可复制或标记已取件，48 小时后自动消失", pickup, ready) { v ->
+            NotifySettings.setPickupCode(v)
+            pickup = v
+        }
+    }
+
+    Group(title = "充电岛", colors = colors) {
+        SwitchRow("充电常驻", "充电时在原子岛紧凑胶囊显示电量与快充状态，点击展开充电卡片；关闭后不介入系统充电岛", charging, ready) { v ->
+            NotifySettings.setChargingPinned(v)
+            charging = v
+        }
+    }
+
+    Group(title = "停留与消失", colors = colors) {
+        SwitchRow("消息常驻", "保留至点击、关闭或原通知移除", permanent, ready) { v ->
+            NotifySettings.setPermanent(v)
+            permanent = v
+        }
+        Divider()
+        SliderBlock(
+            title = "停留时间",
+            valueText = "${seconds.roundToInt()} 秒",
+            pos = seconds,
+            range = 3f..30f,
+            steps = 26,
+            enabled = ready && !permanent,
+            onChange = { seconds = it },
+            onFinish = { NotifySettings.setShowSeconds(seconds.roundToInt()) },
+            onReset = { seconds = 8f; NotifySettings.setShowSeconds(8) },
+        )
+    }
+
+    Footer(
+        text = "仅在本机处理通知。首次启用：在 LSPosed 勾选系统界面与系统界面组件后重启手机。",
+        color = colors.summary,
+    )
+}
+
+/** 选择应用：搜索 + 全选/反选 + 勾选列表，勾选即时生效。 */
+@Composable
+private fun NotifyAppsPage(colors: CouiPageColors, onBack: () -> Unit) {
+    BackHandler(enabled = true) { onBack() }
+    val dark = CouiTheme.isDark
+    var apps by remember { mutableStateOf<List<NotifySettings.AppEntry>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var query by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf(NotifySettings.scopePackages()) }
+    LaunchedEffect(Unit) {
+        NotifySettings.loadApps { list ->
+            apps = list
+            loading = false
+        }
+    }
+    val shown = remember(apps, query) {
+        val q = query.trim()
+        if (q.isEmpty()) apps else apps.filter { it.label.contains(q, true) || it.pkg.contains(q, true) }
+    }
+    val toggle: (String, Boolean) -> Unit = { pkg, on ->
+        val next = selected.toMutableSet()
+        if (on) next.add(pkg) else next.remove(pkg)
+        selected = next
+        NotifySettings.setScopePackages(next)
+    }
+    Scaffold(
+        modifier = Modifier.fillMaxSize().background(colors.background),
+        containerColor = colors.background,
+        topBar = {
+            TopAppBar(
+                colors = CouiTopAppBarDefaults.colors(titleColor = colors.title, dark = dark),
+                navigationIcon = {
+                    TopAppBarButton(onClick = onBack) {
+                        Glyph(
+                            vector = CouiIcons.Filled.Back,
+                            tint = colors.title,
+                            modifier = Modifier.size(24.dp),
+                            contentDescription = "返回",
+                        )
+                    }
+                },
+                title = {
+                    BasicText(
+                        text = "选择应用",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = CouiTopAppBarDefaults.titleTextStyle().copy(color = colors.title),
+                    )
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            // COUI 的 SearchBar 必须在顶栏作用域里用（独立用会抛「搜索需要显式 backdrop 或独立的顶栏作用域」），
+            // 这里用 foundation 的输入框自己搭一个，样式跟我们的行保持一致
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = CouiPageDefaults.rowPadding)
+                    .padding(top = 8.dp, bottom = 4.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(colors.title.copy(alpha = 0.06f))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (query.isEmpty()) {
+                    Text(text = "搜索应用名称或包名", kind = CouiTextKind.ItemSummary, color = colors.summary)
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = colors.title, fontSize = 15.sp),
+                    cursorBrush = SolidColor(colors.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Group(colors = colors) {
+                LinkRow(
+                    title = "全选",
+                    summary = "把当前列表里的应用都选上",
+                    enabled = shown.isNotEmpty(),
+                    onClick = { shown.forEach { toggle(it.pkg, true) } },
+                )
+                Divider()
+                LinkRow(
+                    title = "反选",
+                    summary = "把当前列表里的选择反过来",
+                    enabled = shown.isNotEmpty(),
+                    onClick = { shown.forEach { toggle(it.pkg, !selected.contains(it.pkg)) } },
+                )
+            }
+            if (loading) {
+                Text(
+                    text = "正在读取应用列表…",
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
+                )
+            } else {
+                Text(
+                    text = "当前列表 ${shown.size} 项",
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
+                )
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(shown, key = { it.pkg }) { app ->
+                        val checked = selected.contains(app.pkg)
+                        val source = remember { MutableInteractionSource() }
+                        RowScaffold(
+                            modifier = Modifier
+                                .couiButtonFeedback(dark, source, true, list = true)
+                                .toggleable(checked, source, null, true, Role.Checkbox) { toggle(app.pkg, it) },
+                            title = app.label,
+                            summary = app.pkg,
+                            icon = {
+                                AndroidView(
+                                    modifier = Modifier.size(32.dp),
+                                    factory = { ctx ->
+                                        ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                                    },
+                                    update = { it.setImageDrawable(app.icon) },
+                                )
+                            },
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                enabled = true,
+                                modifier = Modifier.padding(start = 16.dp),
+                            )
+                        }
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 运行状态行：左边一个 8dp 圆点（绿=正常），右边是状态文字。 */
+@Composable
+private fun StatusRow(title: String, value: String, ok: Boolean) {
+    val colors = CouiPageDefaults.themeColors()
+    // 状态文字长短不一（短的四个字，长的二十多个），放右边会被挤成两行还右边对齐；
+    // 放到标题下面当说明，宽度随内容走。
+    RowScaffold(
+        title = title,
+        summary = value,
+        icon = {
+            Box(
+                modifier = Modifier.size(8.dp).clip(CircleShape)
+                    .background(if (ok) colors.accent else colors.disabled)
+            )
+        },
+    )
+}
+
+@Composable
+private fun HomePage(
+    colors: CouiPageColors,
+    ready: Boolean,
+    barOn: Boolean,
+    glassOn: Boolean,
+    lyricOn: Boolean,
+    notifyOn: Boolean,
+    statusTick: Int,
+    onRefreshNotify: () -> Unit,
+    onOpen: (Detail) -> Unit,
+) {
+    Group(colors = colors) {
+        Item(
+            contentPadding = PaddingValues(horizontal = CouiPageDefaults.rowPadding, vertical = 20.dp),
+            title = {
+                Text(
+                    text = if (ready) "已连接" else "尚未相连",
+                    kind = CouiTextKind.TopBar,
+                    color = colors.title,
+                )
+            },
+            summary = {
+                Text(
+                    text = if (ready) "框架服务已接上，设置会立即生效。" else "框架服务还没接上，稍候再看一眼。",
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                )
+            },
+            trailing = {
+                Box(
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(colors.background),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Glyph(
+                        vector = CouiIcons.Outlined.CloudLink,
+                        tint = if (ready) colors.accent else colors.disabled,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            },
+        )
+    }
+
+    Group(title = "运行状态", colors = colors) {
+        StatusRow("模块", remember(statusTick) { NotifySettings.moduleText() }, remember(statusTick) { NotifySettings.serviceReady() })
+        Divider()
+        StatusRow("采集", remember(statusTick) { NotifySettings.sourceText() }, remember(statusTick) { NotifySettings.sourceOk() })
+        Divider()
+        StatusRow("显示", remember(statusTick) { NotifySettings.islandText() }, remember(statusTick) { NotifySettings.islandOk() })
+        Divider()
+        // 刷新是动作不是跳转，不画箭头
+        RowScaffold(title = "刷新状态", enabled = ready, onClick = onRefreshNotify)
+    }
+
+    Group(title = "功能状态", colors = colors) {
+        RowScaffold(title = "仿 iOS 状态栏", onClick = { onOpen(Detail.StatusBar) }) {
+            RowValue(if (barOn) "已开启" else "已关闭")
+            RowChevron()
+        }
+        Divider()
+        RowScaffold(title = "原子岛样式", onClick = { onOpen(Detail.Island) }) {
+            RowValue(if (glassOn) "已开启" else "已关闭")
+            RowChevron()
+        }
+        Divider()
+        RowScaffold(title = "原子岛歌词", onClick = { onOpen(Detail.Lyrics) }) {
+            RowValue(if (lyricOn) "已开启" else "已关闭")
+            RowChevron()
+        }
+        Divider()
+        RowScaffold(title = "原子岛通知", onClick = { onOpen(Detail.NotifyIsland) }) {
+            RowValue(if (notifyOn) "已开启" else "已关闭")
+            RowChevron()
+        }
+    }
+
+    Footer(
+        text = "LSPosed 作用域勾选「系统界面」和「vivo 系统界面插件」。",
+        color = colors.summary,
+    )
+}
+
+// ---------- 功能（入口列表） ----------
+
+private data class FeatureEntry(
+    val title: String,
+    val summary: String,
+    val icon: ImageVector,
+    val detail: Detail,
+)
+
+/** 功能页搜索是否展开：只有「功能」页签有搜索。 */
+private fun tabs_searching(tab: Int, searching: Boolean): Boolean = tab == 1 && searching
+
+@Composable
+private fun FeaturesPage(colors: CouiPageColors, query: String, onOpen: (Detail) -> Unit) {
+    // 状态栏用库里自带的电池；原子岛与歌词用自绘线稿（同一套规格：1.75 线宽、圆头端点、无填充）
+    val entries = listOf(
+        FeatureEntry("状态栏", "总开关、时钟、电池字重与额外图标", CouiIcons.Filled.Battery, Detail.StatusBar),
+        FeatureEntry("原子岛样式", "玻璃材质、形状跟随与高级参数", ImageVector.vectorResource(R.drawable.ic_ui_island), Detail.Island),
+        FeatureEntry("原子岛歌词", "左右显示、版式、滚动与切换动画", ImageVector.vectorResource(R.drawable.ic_ui_lyrics), Detail.Lyrics),
+        FeatureEntry("原子岛通知", "消息、取件码、通话与充电上岛", CouiIcons.Filled.Bell, Detail.NotifyIsland),
+    )
+    val needle = query.trim()
+    val matches = entries.filter {
+        needle.isEmpty() ||
+            it.title.contains(needle, ignoreCase = true) ||
+            it.summary.contains(needle, ignoreCase = true)
+    }
+    if (matches.isEmpty()) {
+        // 空态：说清发生了什么 + 下一步
+        Column(Modifier.fillMaxWidth().padding(32.dp)) {
+            Text(text = "没有匹配的功能", kind = CouiTextKind.ItemTitle, color = colors.title)
+            Text(text = "换个关键词试试，例如「原子岛歌词」或「原子岛样式」。", kind = CouiTextKind.ItemSummary, color = colors.summary)
+        }
+        return
+    }
+    // 照官方 DemoCatalog：入口行带 24dp 前置图标（不染色）、行最小高度 52dp、
+    // 分隔线缩进到标题起始边（rowPadding + iconSize + iconSpacing）。
+    val dividerIndent = CouiPageDefaults.rowPadding + CouiPageDefaults.iconSize + CouiPageDefaults.iconSpacing
+    Group(colors = colors) {
+        matches.forEachIndexed { index, entry ->
+            LinkRow(
+                title = entry.title,
+                summary = entry.summary,
+                icon = {
+                    // 统一用 colors.title 染色（浅色近黑、深色近白）
+                    Glyph(
+                        vector = entry.icon,
+                        tint = colors.title,
+                        modifier = Modifier.size(CouiPageDefaults.iconSize),
+                    )
+                },
+                minHeight = 52.dp,
+                onClick = { onOpen(entry.detail) },
+            )
+            if (index != matches.lastIndex) Divider(startIndent = dividerIndent)
+        }
+    }
+}
+
+// ---------- 二级页外壳（照官方 DemoSettingsPage） ----------
+
+@Composable
+private fun DetailPage(
+    detail: Detail,
+    colors: CouiPageColors,
+    ready: Boolean,
+    onBack: () -> Unit,
+    onRestart: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenApps: () -> Unit,
+    onResult: (String, String) -> Unit,
+) {
+    val dark = CouiTheme.isDark
+    val scrollState = rememberScrollState()
+    Scaffold(
+        modifier = Modifier.fillMaxSize().background(colors.background),
+        containerColor = colors.background,
+        topBar = {
+            // 照官方 Demo 的 TopAppBar 写法：传 colors，标题用库的 titleTextStyle()
+            // （BasicText 不读 LocalTextStyle，必须显式给样式）
+            TopAppBar(
+                colors = CouiTopAppBarDefaults.colors(titleColor = colors.title, dark = dark),
+                navigationIcon = {
+                    TopAppBarButton(onClick = onBack) {
+                        Glyph(
+                            vector = CouiIcons.Filled.Back,
+                            tint = colors.title,
+                            modifier = Modifier.size(24.dp),
+                            contentDescription = "返回",
+                        )
+                    }
+                },
+                title = {
+                    BasicText(
+                        text = detail.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = CouiTopAppBarDefaults.titleTextStyle().copy(color = colors.title),
+                    )
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .couiVerticalScroll(scrollState, overscrollEffect = rememberCouiOverscrollEffect())
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .padding(bottom = CouiPageDefaults.groupSpacing),
+        ) {
+        if (!ready && detail != Detail.Licenses) NotConnectedCard(colors)
+            when (detail) {
+                Detail.StatusBar -> StatusDetail(colors, ready)
+                Detail.Island -> IslandDetail(colors, ready)
+                Detail.Lyrics -> LyricsDetail(colors, ready)
+                Detail.NotifyIsland -> NotifyDetail(colors, ready, onOpenApps)
+                Detail.Licenses -> LicensesPage(colors)
+            }
+        }
+    }
+}
+
+// ---------- 状态栏外观 ----------
+
+@Composable
+private fun StatusDetail(colors: CouiPageColors, ready: Boolean) {
+    var enabled by remember { mutableStateOf(Remote.flag("enabled", true)) }
+    var noShadow by remember { mutableStateOf(Remote.flag("clock_no_shadow", true)) }
+    var clockSec by remember { mutableStateOf(Remote.flag("clock_seconds", false)) }
+    var battWeight by remember { mutableIntStateOf(Remote.number("battery_weight", 0, 0, 900)) }
+    var battPos by remember {
+        mutableFloatStateOf(if (battWeight in 100..900) battWeight.toFloat() else 700f)
+    }
+    var mute by remember { mutableStateOf(Remote.flag("sys_mute", true)) }
+    var headset by remember { mutableStateOf(Remote.flag("sys_headphones", true)) }
+    var vpn by remember { mutableStateOf(Remote.flag("sys_vpn", true)) }
+    var alarm by remember { mutableStateOf(Remote.flag("sys_alarm", false)) }
+    var rotation by remember { mutableStateOf(Remote.flag("sys_rotation", false)) }
+    var dnd by remember { mutableStateOf(Remote.flag("sys_dnd", false)) }
+
+    Group(colors = colors) {
+        SwitchRow("仿 iOS 状态栏", "左边时钟、右边信号与电量；关掉立即回到系统原样", enabled, ready) { v ->
+            if (Remote.put("enabled", if (v) "1" else "0")) enabled = v
+        }
+        Divider()
+        SwitchRow("时钟无阴影", "去掉时钟下面那层投影", noShadow, ready && enabled) { v ->
+            if (Remote.put("clock_no_shadow", if (v) "1" else "0")) noShadow = v
+        }
+        Divider()
+        SwitchRow("时钟显示秒", "时间后面带上秒数，每秒刷新", clockSec, ready && enabled) { v ->
+            if (Remote.put("clock_seconds", if (v) "1" else "0")) clockSec = v
+        }
+        Divider()
+        SliderBlock(
+            title = "电池字重",
+            valueText = if (battWeight == 0) "跟随时钟" else "${battPos.roundToInt()}",
+            pos = battPos,
+            range = 100f..900f,
+            steps = 79,
+            enabled = ready && enabled,
+            onChange = { battPos = it },
+            onFinish = {
+                val w = (battPos / 10f).roundToInt() * 10
+                if (Remote.put("battery_weight", w.toString())) battWeight = w
+            },
+            onReset = {
+                if (Remote.put("battery_weight", "0")) {
+                    battWeight = 0
+                    battPos = 700f
+                }
+            },
+        )
+    }
+
+    Group(title = "额外图标", colors = colors) {
+        SwitchRow("静音与振动", "静音时显示铃铛斜杠，振动时显示振动图标", mute, ready && enabled) { v ->
+            if (Remote.put("sys_mute", if (v) "1" else "0")) mute = v
+        }
+        Divider()
+        SwitchRow("耳机", "接上有线或蓝牙耳机时显示", headset, ready && enabled) { v ->
+            if (Remote.put("sys_headphones", if (v) "1" else "0")) headset = v
+        }
+        Divider()
+        SwitchRow("VPN", "正在走代理时显示", vpn, ready && enabled) { v ->
+            if (Remote.put("sys_vpn", if (v) "1" else "0")) vpn = v
+        }
+        Divider()
+        SwitchRow("闹钟", "设了闹钟时显示", alarm, ready && enabled) { v ->
+            if (Remote.put("sys_alarm", if (v) "1" else "0")) alarm = v
+        }
+        Divider()
+        SwitchRow("旋转锁定", "锁住屏幕方向时显示", rotation, ready && enabled) { v ->
+            if (Remote.put("sys_rotation", if (v) "1" else "0")) rotation = v
+        }
+        Divider()
+        SwitchRow("免打扰", "开着免打扰时显示", dnd, ready && enabled) { v ->
+            if (Remote.put("sys_dnd", if (v) "1" else "0")) dnd = v
+        }
+    }
+
+    Footer(
+        text = "系统原来的通知图标、定位箭头等仍会显示在左侧，不会被替换。点滑块右边的数值恢复默认。",
+        color = colors.summary,
+    )
+}
+
+// ---------- 原子岛玻璃 ----------
+
+@Composable
+private fun IslandDetail(colors: CouiPageColors, ready: Boolean) {
+    var on by remember { mutableStateOf(Remote.flag("island_glass_on", true)) }
+    var style by remember { mutableStateOf(Remote.get("island_glass", "strong")) }
+    var trans by remember { mutableStateOf(Remote.flag("island_glass_trans", true)) }
+    var sync by remember { mutableStateOf(Remote.flag("island_glass_sync", true)) }
+    var invert by remember { mutableStateOf(Remote.flag("island_glass_invert", true)) }
+    var ct by remember { mutableIntStateOf(Remote.number("island_glass_ct", 2, 0, 2)) }
+    var fps by remember { mutableIntStateOf(Remote.number("island_glass_fps", 0, 0, 144)) }
+    var blurPos by remember { mutableFloatStateOf(Remote.get("island_glass_blur", "0").toFloatOrNull() ?: 0f) }
+    var refrPos by remember {
+        mutableFloatStateOf((Remote.get("island_glass_refr", "-1").toFloatOrNull() ?: -1f).coerceAtLeast(0f))
+    }
+    var rangePos by remember {
+        mutableFloatStateOf((Remote.get("island_glass_refr_r", "-1").toFloatOrNull() ?: -1f).coerceAtLeast(0f))
+    }
+
+    val ctLabels = listOf("只用窗口模糊", "窗口模糊 + 轻量补底", "窗口模糊 + 应用内兜底")
+
+    Group(colors = colors) {
+        SwitchRow(
+            "原子岛玻璃",
+            "给岛铺系统液态玻璃底。切换会重启原子岛进程，正在显示的消息/通话岛会中断；只想要歌词可以关掉",
+            on, ready,
+        ) { v ->
+            if (Remote.put("island_glass_on", if (v) "1" else "0")) on = v
+        }
+        Divider()
+        PickerRow(
+            title = "材质强度",
+            valueText = styleLabel(style),
+            items = listOf(
+                CouiMenuItem(value = "strong", text = "强", selected = style == "strong"),
+                CouiMenuItem(value = "medium", text = "中", selected = style == "medium"),
+                CouiMenuItem(value = "folder", text = "文件夹", selected = style == "folder"),
+            ),
+            enabled = ready && on,
+        ) { v -> if (Remote.put("island_glass", v)) style = v }
+        Divider()
+        SwitchRow("动画中保持玻璃", "打开或收回原子岛时不闪一下黑色", trans, ready && on) { v ->
+            if (Remote.put("island_glass_trans", if (v) "1" else "0")) trans = v
+        }
+        Divider()
+        SwitchRow("玻璃跟随岛的形状", "岛变大变小时玻璃不会错位一帧", sync, ready && on) { v ->
+            if (Remote.put("island_glass_sync", if (v) "1" else "0")) sync = v
+        }
+        Divider()
+        SwitchRow("文字随背景反色", "背景偏亮时，岛里的文字、按钮和进度条自动变深色", invert, ready && on) { v ->
+            if (Remote.put("island_glass_invert", if (v) "1" else "0")) invert = v
+        }
+    }
+
+    Group(title = "高级参数", colors = colors) {
+        PickerRow(
+            title = "玻璃内容类型",
+            valueText = ctLabels.getOrElse(ct) { ctLabels[1] },
+            items = ctLabels.mapIndexed { i, t ->
+                CouiMenuItem(value = i, text = t, selected = ct == i)
+            },
+            enabled = ready,
+        ) { v -> if (Remote.put("island_glass_ct", v.toString())) ct = v }
+        Divider()
+        PickerRow(
+            title = "玻璃帧率",
+            valueText = if (fps <= 0) "跟随屏幕" else "$fps Hz",
+            items = listOf(
+                CouiMenuItem(value = 0, text = "跟随屏幕", selected = fps <= 0),
+                CouiMenuItem(value = 60, text = "60 Hz", selected = fps == 60),
+                CouiMenuItem(value = 90, text = "90 Hz", selected = fps == 90),
+                CouiMenuItem(value = 120, text = "120 Hz", selected = fps == 120),
+            ),
+            enabled = ready,
+        ) { v -> if (Remote.put("island_glass_fps", v.toString())) fps = v }
+        Divider()
+        SliderBlock(
+            title = "模糊半径",
+            valueText = if (blurPos < 0.0005f) "默认" else String.format("%.3f", blurPos),
+            pos = blurPos,
+            range = 0f..0.3f,
+            steps = 59,
+            enabled = ready,
+            onChange = { blurPos = it },
+            onFinish = { Remote.put("island_glass_blur", String.format("%.3f", blurPos)) },
+            onReset = { blurPos = 0f; Remote.put("island_glass_blur", "0") },
+        )
+        Divider()
+        SliderBlock(
+            title = "折射强度",
+            valueText = if (refrPos < 1f) "默认" else refrPos.roundToInt().toString(),
+            pos = refrPos,
+            range = 0f..300f,
+            steps = 59,
+            enabled = ready,
+            onChange = { refrPos = it },
+            onFinish = {
+                Remote.put("island_glass_refr", if (refrPos < 1f) "-1" else refrPos.roundToInt().toString())
+            },
+            onReset = { refrPos = 0f; Remote.put("island_glass_refr", "-1") },
+        )
+        Divider()
+        SliderBlock(
+            title = "折射范围",
+            valueText = if (rangePos < 1f) "默认" else rangePos.roundToInt().toString(),
+            pos = rangePos,
+            range = 0f..120f,
+            steps = 119,
+            enabled = ready,
+            onChange = { rangePos = it },
+            onFinish = {
+                Remote.put("island_glass_refr_r", if (rangePos < 1f) "-1" else rangePos.roundToInt().toString())
+            },
+            onReset = { rangePos = 0f; Remote.put("island_glass_refr_r", "-1") },
+        )
+    }
+
+    Footer(text = "点击右边数值恢复默认", color = colors.summary)
+}
+
+// ---------- 歌词 ----------
+
+@Composable
+private fun LyricsDetail(colors: CouiPageColors, ready: Boolean) {
+    var lyricOn by remember { mutableStateOf(Remote.flag("island_lyric_on", true)) }
+    var tplShow by remember { mutableStateOf(Remote.flag("island_tpl_show", true)) }
+    var tplLeft by remember { mutableIntStateOf(Remote.number("island_tpl_left_mode", 1, 0, 7)) }
+    var tplRight by remember { mutableIntStateOf(Remote.number("island_tpl_right_mode", 7, 0, 7)) }
+    var tplNext by remember { mutableStateOf(Remote.flag("island_tpl_next", false)) }
+    var tplWave by remember { mutableStateOf(Remote.flag("island_tpl_wave", false)) }
+    var tplFadeEdge by remember { mutableStateOf(Remote.flag("island_tpl_fade_edge", true)) }
+    var tplFadeLen by remember { mutableFloatStateOf(Remote.number("island_tpl_fade_len", 2, 2, 30).toFloat()) }
+    var firstOff by remember { mutableFloatStateOf(Remote.number("island_tpl_first_dp", 0, 0, 120).toFloat()) }
+    var tplSize by remember { mutableFloatStateOf(Remote.number("island_tpl_size", 12, 9, 18).toFloat()) }
+    var tplScale by remember { mutableFloatStateOf(Remote.number("island_tpl_scale", 80, 50, 100).toFloat()) }
+    var tplNarrow by remember { mutableStateOf(Remote.flag("island_tpl_narrow", false)) }
+    var tplItalic by remember { mutableStateOf(Remote.flag("island_tpl_italic", false)) }
+    var tplWeight by remember { mutableIntStateOf(Remote.number("island_tpl_weight", 1, 0, 2)) }
+    var tplScroll by remember { mutableStateOf(Remote.flag("island_tpl_scroll", false)) }
+    var tplAnim by remember { mutableIntStateOf(Remote.number("island_tpl_anim", 1, 0, 2)) }
+
+    Group(colors = colors) {
+        SwitchRow("歌词", "关掉后不再取歌词，岛里恢复系统原样", lyricOn, ready) { v ->
+            if (Remote.put("island_lyric_on", if (v) "1" else "0")) lyricOn = v
+        }
+        Divider()
+        SwitchRow("把歌词注入原子岛", "关掉后岛里不再显示歌词", tplShow, ready && lyricOn) { v ->
+            if (Remote.put("island_tpl_show", if (v) "1" else "0")) tplShow = v
+        }
+        Divider()
+        PickerRow(
+            title = "左侧显示",
+            valueText = MODE_LABELS.getOrElse(tplLeft) { "空" },
+            items = MODE_LABELS.mapIndexed { i, t ->
+                CouiMenuItem(value = i, text = t, selected = tplLeft == i)
+            },
+            enabled = ready && lyricOn,
+        ) { v -> if (Remote.put("island_tpl_left_mode", v.toString())) tplLeft = v }
+        Divider()
+        PickerRow(
+            title = "右侧显示",
+            valueText = MODE_LABELS.getOrElse(tplRight) { "空" },
+            items = MODE_LABELS.mapIndexed { i, t ->
+                CouiMenuItem(value = i, text = t, selected = tplRight == i)
+            },
+            enabled = ready && lyricOn,
+        ) { v -> if (Remote.put("island_tpl_right_mode", v.toString())) tplRight = v }
+        Divider()
+        SwitchRow("显示下一句歌词", "关闭后只显示当前一句歌词", tplNext, ready && lyricOn) { v ->
+            if (Remote.put("island_tpl_next", if (v) "1" else "0")) tplNext = v
+        }
+        Divider()
+        SwitchRow("音乐波形", "岛里的波形跟着显示", tplWave, ready && lyricOn) { v ->
+            if (Remote.put("island_tpl_wave", if (v) "1" else "0")) tplWave = v
+        }
+        Divider()
+        SwitchRow("滚动边缘淡出", "歌词滚动时两侧文字渐隐", tplFadeEdge, ready && lyricOn) { v ->
+            if (Remote.put("island_tpl_fade_edge", if (v) "1" else "0")) tplFadeEdge = v
+        }
+    }
+
+    Group(title = "版式", colors = colors) {
+        SliderBlock(
+            title = "首字偏移",
+            valueText = "${firstOff.roundToInt()} dp",
+            pos = firstOff,
+            range = 0f..120f,
+            steps = 23,
+            enabled = ready && lyricOn,
+            onChange = { firstOff = it },
+            onFinish = { Remote.put("island_tpl_first_dp", firstOff.roundToInt().toString()) },
+            onReset = { firstOff = 0f; Remote.put("island_tpl_first_dp", "0") },
+        )
+        Divider()
+        SliderBlock(
+            title = "淡出宽度",
+            valueText = "${tplFadeLen.roundToInt()} dp",
+            pos = tplFadeLen,
+            range = 2f..30f,
+            steps = 13,
+            enabled = ready && lyricOn && tplFadeEdge,
+            onChange = { tplFadeLen = it },
+            onFinish = { Remote.put("island_tpl_fade_len", tplFadeLen.roundToInt().toString()) },
+            onReset = { tplFadeLen = 2f; Remote.put("island_tpl_fade_len", "2") },
+        )
+        Divider()
+        SliderBlock(
+            title = "大小",
+            valueText = tplSize.roundToInt().toString(),
+            pos = tplSize,
+            range = 9f..18f,
+            steps = 8,
+            enabled = ready && lyricOn,
+            onChange = { tplSize = it },
+            onFinish = { Remote.put("island_tpl_size", tplSize.roundToInt().toString()) },
+            onReset = { tplSize = 12f; Remote.put("island_tpl_size", "12") },
+        )
+        Divider()
+        SliderBlock(
+            title = "多行模式文字大小比例",
+            valueText = "${tplScale.roundToInt()}%",
+            pos = tplScale,
+            range = 50f..100f,
+            steps = 9,
+            enabled = ready && lyricOn,
+            onChange = { tplScale = it },
+            onFinish = { Remote.put("island_tpl_scale", tplScale.roundToInt().toString()) },
+            onReset = { tplScale = 80f; Remote.put("island_tpl_scale", "80") },
+        )
+        Divider()
+        SwitchRow("英数窄字体", "用浅灰色细体显示英数", tplNarrow, ready && lyricOn) { v ->
+            if (Remote.put("island_tpl_narrow", if (v) "1" else "0")) tplNarrow = v
+        }
+        Divider()
+        SwitchRow("斜体", "英文数字用斜体", tplItalic, ready && lyricOn) { v ->
+            if (Remote.put("island_tpl_italic", if (v) "1" else "0")) tplItalic = v
+        }
+        Divider()
+        PickerRow(
+            title = "字重",
+            valueText = when (tplWeight) { 0 -> "跟随系统"; 2 -> "粗体"; else -> "中等" },
+            items = listOf(
+                CouiMenuItem(value = 0, text = "跟随系统", selected = tplWeight == 0),
+                CouiMenuItem(value = 1, text = "中等", selected = tplWeight == 1),
+                CouiMenuItem(value = 2, text = "粗体", selected = tplWeight == 2),
+            ),
+            enabled = ready && lyricOn,
+        ) { v -> if (Remote.put("island_tpl_weight", v.toString())) tplWeight = v }
+    }
+
+    Group(title = "动画", colors = colors) {
+        SwitchRow("歌词滚动", "关闭后超出部分直接裁掉", tplScroll, ready && lyricOn) { v ->
+            if (Remote.put("island_tpl_scroll", if (v) "1" else "0")) tplScroll = v
+        }
+        Divider()
+        PickerRow(
+            title = "歌词切换动画",
+            valueText = when (tplAnim) { 0 -> "无动效"; 2 -> "舒适"; else -> "高效" },
+            items = listOf(
+                CouiMenuItem(value = 0, text = "无动效", selected = tplAnim == 0),
+                CouiMenuItem(value = 1, text = "高效", selected = tplAnim == 1),
+                CouiMenuItem(value = 2, text = "舒适", selected = tplAnim == 2),
+            ),
+            enabled = ready && lyricOn,
+        ) { v -> if (Remote.put("island_tpl_anim", v.toString())) tplAnim = v }
+    }
+
+    Footer(text = "点击右边数值恢复默认", color = colors.summary)
+}
+
+// ---------- 设置 ----------
+
+@Composable
+private fun SettingsPage(
+    colors: CouiPageColors,
+    ready: Boolean,
+    checking: Boolean,
+    onRestart: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenLicenses: () -> Unit,
+    onResult: (String, String) -> Unit,
+) {
+    val context = LocalContext.current
+    var hideIcon by remember { mutableStateOf(isLauncherHidden(context)) }
+    var debug by remember { mutableStateOf(Remote.flag("island_glass_debug", false)) }
+
+    Group(title = "工具", colors = colors) {
+        LinkRow(
+            title = "重启系统界面",
+            summary = if (checking) "正在检查 root 权限…" else "只重启系统界面，不重启手机；状态栏没刷新时点这里",
+            onClick = onRestart,
+        )
+        Divider()
+        LinkRow(
+            title = "备份配置",
+            summary = "把当前所有设置存成 JSON，放在手机 Download 目录",
+            enabled = ready,
+            onClick = {
+                val msg = Tools.backup()
+                val ok = !msg.startsWith("备份失败") && !msg.startsWith("未连接")
+                onResult(if (ok) "备份成功" else "备份失败", msg)
+            },
+        )
+        Divider()
+        LinkRow(
+            title = "恢复配置",
+            summary = "读取最近一次备份并写回",
+            enabled = ready,
+            onClick = {
+                val msg = Tools.restoreLatest()
+                val ok = msg.startsWith("已恢复")
+                onResult(if (ok) "恢复成功" else "恢复失败", msg)
+            },
+        )
+        Divider()
+        SwitchRow(
+            title = "隐藏桌面图标",
+            summary = "从桌面/抽屉移除 Vos；之后仍可从 LSPosed 管理器 → 模块 → 打开设置",
+            checked = hideIcon,
+        ) { v ->
+            setLauncherHidden(context, v)
+            hideIcon = v
+            if (v) onResult("已隐藏桌面图标", "之后可从 LSPosed 管理器 → 模块 → 打开设置。")
+        }
+        Divider()
+        LinkRow(
+            title = "导出日志",
+            summary = "把完整日志另存到手机 Download 目录",
+            onClick = {
+                val msg = Tools.exportLog()
+                val ok = msg.startsWith("已导出")
+                onResult(if (ok) "导出成功" else "导出失败", msg)
+            },
+        )
+        Divider()
+        SwitchRow(
+            title = "记录诊断日志",
+            summary = "排查问题时再打开，平时不用管；开关和导出都在这里",
+            checked = debug,
+            enabled = ready,
+        ) { v ->
+            if (Remote.put("island_glass_debug", if (v) "1" else "0")) debug = v
+        }
+    }
+
+    Group(title = "关于", colors = colors) {
+        InfoRow("软件名称", APP_NAME)
+        Divider()
+        InfoRow("版本", VERSION)
+        Divider()
+        RowScaffold(title = "系统版本") {
+            RowValue(Build.DISPLAY, maxWidth = 260.dp)
+        }
+        Divider()
+        InfoRow("Android 版本", "${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）")
+        Divider()
+        InfoRow("设备型号", Build.MODEL)
+        Divider()
+        LinkRow(title = "开发者", summary = DEVELOPER, onClick = onOpenProfile)
+        Divider()
+        LinkRow(title = "开源声明", summary = "第三方组件与许可", onClick = onOpenLicenses)
+    }
+
+    Footer(
+        text = "仿 iOS 状态栏与原子岛玻璃。LSPosed 作用域勾选「系统界面」和「vivo 系统界面插件」。",
+        color = colors.summary,
+    )
+}
+
+@Composable
+private fun LicensesPage(colors: CouiPageColors) {
+    Group(title = "界面组件", colors = colors) {
+        InfoRow("COUI-Kit", "ItosEO")
+        Divider()
+        InfoRow("Jetpack Compose", "Google")
+        Divider()
+        InfoRow("AndroidX Core / Lifecycle / Activity", "Google")
+        Divider()
+        InfoRow("AndroidX ProfileInstaller / Startup / Tracing", "Google")
+        Divider()
+        InfoRow("Guava ListenableFuture", "Google")
+    }
+
+    Group(title = "语言与模块框架", colors = colors) {
+        InfoRow("Kotlin 标准库", "JetBrains")
+        Divider()
+        InfoRow("Kotlin 协程", "JetBrains")
+        Divider()
+        InfoRow("JetBrains Annotations", "JetBrains")
+        Divider()
+        InfoRow("JSpecify", "JSpecify")
+        Divider()
+        InfoRow("libxposed API", "LSPosed")
+    }
+
+    Group(title = "字体", colors = colors) {
+        InfoRow("SF Pro Text", "Apple Inc.")
+        Divider()
+        InfoRow("Inter", "The Inter Project Authors")
+    }
+
+    Group(title = "移植与参考实现", colors = colors) {
+        InfoRow("原子岛通知（消息 / 取件码 / 通话 / 充电岛）", "joelau0503 · 6I0IM77")
+        Divider()
+        InfoRow("Origin-AtomicLyric（歌词模块移植）", "ENDDREAM-ZM")
+        Divider()
+        InfoRow("FucSuperX（原子岛玻璃方案）", "LuZe0y")
+    }
+
+    Footer(
+        text = "COUI-Kit 以 MPL-2.0 授权；FucSuperX 与 Origin-AtomicLyric 以 GPL-3.0 授权；Inter 以 SIL OFL 1.1 授权；"
+            + "SF Pro Text 版权归 Apple Inc.，仅供个人测试，不可商用再分发。其余组件均为 Apache-2.0；著作权归各自作者。",
+        color = colors.summary,
+    )
+}
+
+internal const val LAUNCHER_ALIAS = "com.vos.iosbar.Launcher"
+
+internal fun isLauncherHidden(context: Context): Boolean =
+    context.packageManager.getComponentEnabledSetting(
+        android.content.ComponentName(context.packageName, LAUNCHER_ALIAS)
+    ) == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+
+internal fun setLauncherHidden(context: Context, hidden: Boolean) {
+    context.packageManager.setComponentEnabledSetting(
+        android.content.ComponentName(context.packageName, LAUNCHER_ALIAS),
+        if (hidden) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+        android.content.pm.PackageManager.DONT_KILL_APP,
+    )
+}
+
+private fun styleLabel(style: String): String = when (style) {
+    "medium" -> "中"
+    "folder" -> "文件夹"
+    else -> "强"
+}
+
+private fun openProfile(context: Context) {
+    val coolapk = Intent(Intent.ACTION_VIEW, Uri.parse(COOLAPK_URI)).apply {
+        setPackage("com.coolapk.market")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(coolapk)
+        return
+    } catch (ignored: Throwable) {
+    }
+    try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(PROFILE_URL)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
+    } catch (ignored: Throwable) {
+    }
+}
+
+private suspend fun hasRoot(): Boolean = withContext(Dispatchers.IO) {
+    try {
+        val p = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
+        // 用户没点授权时 su 会一直等，这里最多等 5 秒
+        if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+            p.destroy()
+            return@withContext false
+        }
+        p.inputStream.bufferedReader().use { it.readText() }.contains("uid=0")
+    } catch (t: Throwable) {
+        false
+    }
+}
+
+private fun restartSystemUi() {
+    try {
+        Runtime.getRuntime().exec(arrayOf("su", "-c", "kill -9 $(pidof com.android.systemui)"))
+    } catch (ignored: Throwable) {
+    }
+}

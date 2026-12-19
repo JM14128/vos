@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vos</string>
+    <string name="app_description">仿 iOS 状态栏与原子岛玻璃：左侧 SF 时钟，右侧双卡信号、真实 Wi-Fi、5G 与电量</string>
+    <!-- 以下为通知岛（com.joelau.notifyisland，Apache-2.0）合入的字符串 -->
+    <string name="charge_card_hours">%1$d 小时 %2$d 分钟</string>
+    <string name="charge_card_minutes">%1$d 分钟</string>
+    <string name="charge_card_target">目标 %1$s</string>
+</resources>

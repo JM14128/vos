@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 浅色（默认）：窗口底色跟 COUI 的 colors.background #F0F1F2，
+         系统栏图标用深色，否则日间会出现白图标压浅灰底（实测 1.13:1）。 -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#0080FF</item>
+        <item name="android:windowBackground">#F0F1F2</item>
+        <item name="android:navigationBarColor">#F0F1F2</item>
+        <item name="android:statusBarColor">#00000000</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

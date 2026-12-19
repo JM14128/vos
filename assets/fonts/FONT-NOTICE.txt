@@ -1,0 +1,13 @@
+SF Pro Text fonts
+=================
+
+Copyright (c) Apple Inc. All rights reserved.
+
+These files were obtained from a third-party GitHub mirror
+(https://github.com/sahibjotsaggu/San-Francisco-Pro-Fonts) for personal
+visual testing of the iOS status bar layout. They are NOT covered by this
+project's GPL-3.0 license and must not be redistributed commercially.
+
+For a distributable build, delete SF-Pro-Text-*.otf from this folder.
+The module will automatically fall back to Inter (SIL Open Font License),
+whose license is in OFL.txt.

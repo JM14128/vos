@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ordinary charging: single soft-green bolt, same silhouette as the original raster asset. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="29dp"
+    android:height="52dp"
+    android:viewportWidth="29"
+    android:viewportHeight="52">
+    <path android:pathData="M19.5,0 L1,28 L11,28 L6,52 L27.5,21 L16.5,21 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="4"
+                android:startY="0"
+                android:endX="24"
+                android:endY="52">
+                <item android:color="#CCFFDE" android:offset="0" />
+                <item android:color="#8CF2AC" android:offset="0.35" />
+                <item android:color="#73EC97" android:offset="0.62" />
+                <item android:color="#3ED474" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

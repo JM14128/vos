@@ -1,0 +1,7 @@
+Location arrow:
+
+- assets/location/location.png is rendered from Apple's SF Symbols
+  "location.fill" symbol (SVG export: github.com/brendanballon/sfsymbols-svg).
+
+Apple SF Symbols and the PNG derived from it are for personal, non-commercial
+testing only. They are not GPL-3.0 and must not be redistributed.

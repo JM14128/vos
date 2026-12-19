@@ -1,0 +1,7 @@
+Cellular signal level icons:
+
+- assets/signal/sf/{color,white}/0..4.png are rendered from Apple's SF Symbols
+  "cellularbars" symbol (SVG export: github.com/brendanballon/sfsymbols-svg).
+
+Apple SF Symbols and the PNGs derived from them are for personal, non-commercial
+testing only. They are not GPL-3.0 and must not be redistributed.
