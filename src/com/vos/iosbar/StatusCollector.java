@@ -78,6 +78,8 @@ public final class StatusCollector {
         f.addAction(WifiManager.RSSI_CHANGED_ACTION);
         f.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
         f.addAction(ACTION_DDS);
+        f.addAction("android.intent.action.SUBSCRIPTION_INFO_CHANGED");
+        f.addAction("android.telephony.action.SUBSCRIPTION_INFO_CHANGED");
         receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
                 try {
@@ -229,10 +231,15 @@ public final class StatusCollector {
             case Intent.ACTION_AIRPLANE_MODE_CHANGED:
                 readAirplane();
                 break;
-            case ACTION_DDS:
-                dds = SubscriptionManager.getDefaultDataSubscriptionId();
-                syncSims();
-                break;
+        case ACTION_DDS:
+            dds = SubscriptionManager.getDefaultDataSubscriptionId();
+            syncSims();
+            break;
+        case "android.intent.action.SUBSCRIPTION_INFO_CHANGED":
+        case "android.telephony.action.SUBSCRIPTION_INFO_CHANGED":
+            rebuildSims();
+            onChange.run();
+            break;
             case ConnectivityManager.CONNECTIVITY_ACTION:
                 readNetwork();
                 break;
@@ -485,6 +492,13 @@ public final class StatusCollector {
         boolean same = ids.size() == sims.size();
         for (int i = 0; same && i < ids.size(); i++) same = ids.get(i) == sims.get(i).subId;
         if (same) {
+            // subId list is unchanged when the user renames a SIM in Settings.
+            // Refresh each existing Sim's cached name; otherwise the original
+            // display name stays latched until the subscription set changes.
+            for (int i = 0; i < sims.size() && i < carriers.size(); i++) {
+                String cn = carriers.get(i);
+                if (cn != null && !cn.isEmpty()) sims.get(i).carrier = cn;
+            }
             syncSims();
             publish();
             return;
