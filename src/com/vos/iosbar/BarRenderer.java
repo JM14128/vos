@@ -175,7 +175,7 @@ public final class BarRenderer {
         RectF drawRect = new RectF(drawX, cy - 9f * u, drawX + timeW, cy + 9f * u);
         if (s.rightOnly && s.carrier != null && !s.carrier.isEmpty()) {
             p.setTypeface(tfBold);
-            p.setTextSize(13f * u);
+            p.setTextSize(16f * u);
             p.setTextScaleX(1f);
             p.setTextAlign(Paint.Align.LEFT);
             p.setColor(fg);

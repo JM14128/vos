@@ -22,6 +22,8 @@ final class IosBarView extends View {
     private boolean rightOnly = false;
     private boolean keyguard = false;
     private String carrierText = "";
+    /** Optional callback invoked after this bar actually draws a frame (used by the lock-screen bar). */
+    volatile Runnable onDrawn;
     private boolean netType = true;
     private int colorMode = 0;   // 0 auto, 1 white, 2 black
     private int bgMode = 0;
@@ -329,6 +331,9 @@ final class IosBarView extends View {
             drawBar(canvas);
         } catch (Throwable t) {
             Log.e("iOSBar", "draw failed", t);
+        } finally {
+            Runnable cb = onDrawn;
+            if (cb != null) cb.run();
         }
     }
 
@@ -531,7 +536,8 @@ final class IosBarView extends View {
         style.batteryTf = bw >= 300 ? Fonts.variable(getContext(), bw) : null;
         style.sysIconMask = sysIconMask;
         style.rightOnly = rightOnly;
-        style.carrier = carrierText;
+        // Keyguard uses the collector's dual-SIM operator name joined by '|'.
+        style.carrier = keyguard ? (state.carrier == null ? "" : state.carrier) : carrierText;
         if (!keyguard) {
             float f = IosStatusBar.shadeFraction();
             style.timeAlpha = 1f - Math.max(0f, Math.min(1f, f / 0.25f));
