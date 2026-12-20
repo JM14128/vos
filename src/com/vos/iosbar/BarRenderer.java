@@ -437,7 +437,8 @@ public final class BarRenderer {
 
         int level = clamp(st.battery, 0, 100);
         if (st.charging) {
-            drawChargeBattery(c, bodyX, bodyY, bodyW, bodyH, u, level, fg, tf, st.fastCharge);
+            drawChargeBattery(c, bodyX, bodyY, bodyW, bodyH, u, level, fg, tf,
+                    st.fastCharge && Conf.flag("fast_charge_icon", true));
             return;
         }
         Path body = iosBodyPath(bodyX, bodyY, bodyW, bodyH);

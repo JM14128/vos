@@ -147,7 +147,7 @@ private val MODE_LABELS = listOf(
 )
 
 private const val APP_NAME = "Vos"
-private const val VERSION = "v4.06"
+private const val VERSION = "v4.07"
 private const val DEVELOPER = "SeemlyShoe"
 private const val PROFILE_URL = "https://www.coolapk.com/u/28510540"
 private const val COOLAPK_URI = "coolmarket://u/28510540"
@@ -1331,6 +1331,7 @@ private fun StatusDetail(colors: CouiPageColors, ready: Boolean) {
     var alarm by remember { mutableStateOf(Remote.flag("sys_alarm", false)) }
     var rotation by remember { mutableStateOf(Remote.flag("sys_rotation", false)) }
     var dnd by remember { mutableStateOf(Remote.flag("sys_dnd", false)) }
+    var fastChargeIcon by remember { mutableStateOf(Remote.flag("fast_charge_icon", true)) }
 
     Group(colors = colors) {
         SwitchRow("仿 iOS 状态栏", "左边时钟、右边信号与电量；关掉立即回到系统原样", enabled, ready) { v ->
@@ -1364,6 +1365,10 @@ private fun StatusDetail(colors: CouiPageColors, ready: Boolean) {
                 }
             },
         )
+        Divider()
+        SwitchRow("快充电池图标", "快充时显示黄色白边大闪电；关掉后用原来的白色小闪电", fastChargeIcon, ready && enabled) { v ->
+            if (Remote.put("fast_charge_icon", if (v) "1" else "0")) fastChargeIcon = v
+        }
     }
 
     Group(title = "额外图标", colors = colors) {
