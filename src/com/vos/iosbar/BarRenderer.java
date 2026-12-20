@@ -437,7 +437,7 @@ public final class BarRenderer {
 
         int level = clamp(st.battery, 0, 100);
         if (st.charging) {
-            drawChargeBattery(c, bodyX, bodyY, bodyW, bodyH, u, level, fg, tf);
+            drawChargeBattery(c, bodyX, bodyY, bodyW, bodyH, u, level, fg, tf, st.fastCharge);
             return;
         }
         Path body = iosBodyPath(bodyX, bodyY, bodyW, bodyH);
@@ -510,8 +510,8 @@ public final class BarRenderer {
 
     /** Native vivo charging style: translucent body, green level fill, white digits + bolt. */
     private static void drawChargeBattery(Canvas c, float bodyX, float bodyY,
-                                          float bodyW, float bodyH, float u,
-                                          int level, int fg, Typeface tf) {
+            float bodyW, float bodyH, float u,
+            int level, int fg, Typeface tf, boolean fastCharge) {
         boolean lightBg = Color.luminance(fg) < 0.5f;
         int bodyColor = lightBg ? 0x4D000000 : 0x4DFFFFFF;
         int green = 0xFF34C759;
@@ -545,20 +545,55 @@ public final class BarRenderer {
         tp.setStrokeWidth(0.3f * u);
         tp.setStrokeJoin(Paint.Join.ROUND);
         tp.setColor(0xFFFFFFFF);
-        float textCx = bodyX + bodyW * 0.40f;
-        float maxW = bodyW * 0.52f;
+        float textCx = bodyX + bodyW * (fastCharge ? 0.30f : 0.40f);
+        float maxW = bodyW * (fastCharge ? 0.46f : 0.52f);
         float tw = tp.measureText(txt);
         if (tw > maxW && tw > 0) tp.setTextSize(tp.getTextSize() * maxW / tw);
         float baseline = bodyY + bodyH / 2f - (tp.ascent() + tp.descent()) / 2f;
         c.drawText(txt, textCx, baseline, tp);
 
-        float boltH = bodyH * 0.52f;
-        float boltW = boltH * 29f / 45f;
-        float boltCx = bodyX + bodyW * 0.80f;
-        float boltCy = bodyY + bodyH / 2f;
-        p.setColor(0xFFFFFFFF);
-        c.drawPath(iosBoltPath(boltCx - boltW / 2f, boltCy - boltH / 2f,
-                boltW, boltH), p);
+        if (fastCharge) {
+            // Fast charge: large pointed yellow bolt with a white rim, crossing the whole battery.
+            float boltH = bodyH * 1.14f;
+            float boltW = boltH * 0.64f;
+            // Anchor at the exact centre of the ordinary white charging bolt (0.80, body centre).
+            float boltCx = bodyX + bodyW * 0.80f;
+            float boltCy = bodyY + bodyH / 2f;
+            float boltLeft = boltCx - boltW / 2f;
+            float boltTop = boltCy - boltH / 2f;
+            Path quick = iosFastBoltPath(boltLeft, boltTop, boltW, boltH);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFFFFD50A);
+            c.drawPath(quick, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.0f * u);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(0xFFFFFFFF);
+            c.drawPath(quick, p);
+        } else {
+            float boltH = bodyH * 0.52f;
+            float boltW = boltH * 29f / 45f;
+            float boltCx = bodyX + bodyW * 0.80f;
+            float boltCy = bodyY + bodyH / 2f;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFFFFFFFF);
+            c.drawPath(iosBoltPath(boltCx - boltW / 2f, boltCy - boltH / 2f,
+                    boltW, boltH), p);
+        }
+    }
+
+    /** Pointed six-vertex fast-charge bolt: no flat top, one classic bend. */
+    private static Path iosFastBoltPath(float l, float t, float w, float h) {
+        Path p = new Path();
+        p.moveTo(l + w * 0.72f, t);
+        p.lineTo(l + w * 0.06f, t + h * 0.58f);
+        p.lineTo(l + w * 0.41f, t + h * 0.54f);
+        p.lineTo(l + w * 0.30f, t + h);
+        p.lineTo(l + w * 0.94f, t + h * 0.40f);
+        p.lineTo(l + w * 0.58f, t + h * 0.44f);
+        p.close();
+        return p;
     }
 
     /** Body path from iOS stat_battery_horizontal_bg.xml (85×45 in a 93×55 viewport). */

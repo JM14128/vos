@@ -140,6 +140,7 @@ final class ChargingIsland {
                 if (fBuilderPlayPAG != null) fast = Refl.getBool(builder, fBuilderPlayPAG);
                 else fast = right != null && right.toString().indexOf(DecimalFormatSymbols.getInstance().getDecimalSeparator()) >= 0;
                 nativeFastChargeIcon = fast;
+                FastChargeState.fast = fast;
                 latestBuilder = builder;
                 squeezeBuilder(builder);
                 if (pinned && batteryLevel >= 0 && !TextUtils.isEmpty(right)) {
@@ -327,11 +328,18 @@ final class ChargingIsland {
             CharSequence left = null;
             if (batteryContext != null) {
                 left = (CharSequence) Refl.invoke(bean, mGetLeftContent);
-                if (ChargingDetails.isFastCharge(batteryContext.getResources(), left)) return true;
+                if (ChargingDetails.isFastCharge(batteryContext.getResources(), left)) {
+                    FastChargeState.fast = true;
+                    return true;
+                }
             }
             // Slow charging reuses right template 8 with playPAG cleared, so the template number
             // says nothing about the speed; only the fast-charge label and the PAG playback do.
-            if (nativeFastChargeIcon) return true;
+            if (nativeFastChargeIcon) {
+                FastChargeState.fast = true;
+                return true;
+            }
+            FastChargeState.fast = false;
             Log.i("NotifyIsland", "[squeeze] slow charge label=" + left + " playPAG=false");
             return false;
         } catch (Throwable t) {

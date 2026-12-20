@@ -359,8 +359,11 @@ public final class StatusCollector {
             if (level >= 0 && scale > 0) {
                 st.battery = clamp(Math.round(level * 100f / scale), 0, 100);
             }
-            st.charging = plugged && (status == BatteryManager.BATTERY_STATUS_CHARGING
-                    || status == BatteryManager.BATTERY_STATUS_FULL);
+        st.charging = plugged && (status == BatteryManager.BATTERY_STATUS_CHARGING
+                || status == BatteryManager.BATTERY_STATUS_FULL);
+        boolean fast;
+        try { fast = com.joelau.notifyisland.charging.FastChargeState.fast; } catch (Throwable t) { fast = false; }
+        st.fastCharge = st.charging && fast;
         } catch (Throwable t) {
             Log.w(TAG, "battery read failed", t);
         }
